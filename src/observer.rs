@@ -214,7 +214,7 @@ pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
                 connue: info.map(|i| i.connue),
                 protegee: info.map(|i| i.protegee),
                 portail: info.is_some_and(|i| i.portail),
-                invites: info.map(|i| i.invites.len() as u32),
+                invites: info.map(|i| i.membres.len() as u32),
                 invitations: info.map(|i| i.invitations.len() as u32),
             });
             let mut exposition: Vec<String> = Vec::new();
@@ -461,7 +461,7 @@ mod tests {
     }
 
     fn hote_portier(connue: bool, protegee: bool, portail: bool) -> portier::Hote {
-        portier::Hote { connue, protegee, portail, invites: vec![], invitations: vec![] }
+        portier::Hote { hote: String::new(), connue, protegee, portail, membres: vec![], invitations: vec![] }
     }
 
     #[test]

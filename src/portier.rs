@@ -7,8 +7,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
+/// Ce que portier dit d'un nom d'hôte (`POST /lire`, voir le README de portier, « L'API locale »).
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct Hote {
+    pub hote: String,
     /// portier a déjà vu passer une requête pour ce nom.
     pub connue: bool,
     /// La valeur effective, y compris pour un nom jamais vu.
@@ -16,15 +18,17 @@ pub struct Hote {
     /// C'est le portail de portier lui-même.
     #[serde(default)]
     pub portail: bool,
+    /// Les comptes qui ont accès.
     #[serde(default)]
-    pub invites: Vec<serde_json::Value>,
+    pub membres: Vec<serde_json::Value>,
+    /// Les liens d'invitation qui n'ont pas encore servi.
     #[serde(default)]
     pub invitations: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
 struct Reponse {
-    hotes: HashMap<String, Hote>,
+    apps: Vec<Hote>,
 }
 
 pub async fn lire(socket: &Path, hotes: &[String]) -> Result<HashMap<String, Hote>, String> {
@@ -33,9 +37,10 @@ pub async fn lire(socket: &Path, hotes: &[String]) -> Result<HashMap<String, Hot
     }
     let corps = serde_json::to_vec(&serde_json::json!({ "hotes": hotes })).unwrap();
     let entetes = [("content-type", "application/json".to_string())];
-    let q = http::requete(Vers::Unix(socket), "POST", "/hotes", &entetes, Some(corps), Duration::from_secs(3)).await.map_err(|e| format!("portier : {e}"))?;
+    let q = http::requete(Vers::Unix(socket), "POST", "/lire", &entetes, Some(corps), Duration::from_secs(3)).await.map_err(|e| format!("portier : {e}"))?;
     if q.code != 200 {
-        return Err(format!("portier : /hotes répond {}", q.code));
+        return Err(format!("portier : /lire répond {}", q.code));
     }
-    Ok(serde_json::from_slice::<Reponse>(&q.corps).map_err(|e| format!("portier : réponse inattendue : {e}"))?.hotes)
+    let r = serde_json::from_slice::<Reponse>(&q.corps).map_err(|e| format!("portier : réponse inattendue : {e}"))?;
+    Ok(r.apps.into_iter().map(|a| (a.hote.clone(), a)).collect())
 }

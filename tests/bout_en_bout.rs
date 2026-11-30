@@ -226,14 +226,20 @@ fn monde() -> Monde {
     servir(
         move || portier.accept().ok().map(|(f, _)| Box::new(f) as Box<dyn Flux>),
         |methode, chemin, corps| {
-            assert_eq!((methode, chemin), ("POST", "/hotes"));
+            assert_eq!((methode, chemin), ("POST", "/lire"));
             let demandes: Value = serde_json::from_str(corps).unwrap();
-            let mut hotes = serde_json::Map::new();
-            for h in demandes["hotes"].as_array().unwrap() {
-                let h = h.as_str().unwrap();
-                hotes.insert(h.to_string(), serde_json::json!({"connue": h != "fantome.exemple.test", "protegee": true, "portail": false, "invites": [{"email": "a@exemple.test"}], "invitations": []}));
-            }
-            serde_json::json!({ "hotes": hotes }).to_string()
+            // La forme de portier (commit b5d00af) : les apps dans l'ordre demandé, dates en secondes.
+            let apps: Vec<Value> = demandes["hotes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| {
+                    let h = h.as_str().unwrap();
+                    serde_json::json!({"hote": h, "url": format!("https://{h}/"), "connue": h != "fantome.exemple.test", "portail": false, "protegee": true, "derniere_demande": 1796071582,
+                        "membres": [{"email": "a@exemple.test", "depuis": 1796000000, "origine": "invitation"}], "invitations": []})
+                })
+                .collect();
+            serde_json::json!({ "machine": "essai", "portail": "auth.exemple.test", "apps": apps }).to_string()
         },
     );
 

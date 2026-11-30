@@ -45,7 +45,7 @@ un **lecteur**, et lookout ne fournit que le contrat des lecteurs : voir [CONTRA
 | les ports | ce qui écoute hors boucle locale, et quel groupe de processus le tient | `ss -ltn --cgroup` |
 | les lecteurs | ce que chaque mode de lancement fait tourner | `lecteurs/<mode>/lecteur unites` |
 | les clones | le commit de chaque clone, son retard au dernier fetch, ses modifications | `git`, sans jamais faire de fetch |
-| portier | pour chaque nom d'hôte : protégé ou ouvert, combien d'invités | son API locale (socket Unix) |
+| portier | pour chaque nom d'hôte : protégé ou ouvert, combien d'invités | son API locale (`POST /lire` sur son socket Unix) |
 
 Traefik ne dit pas si une cible répond : sans sonde de santé réglée, il marque `UP` une cible morte (vérifié
 sur Traefik 3.8). lookout teste donc les cibles lui-même.
