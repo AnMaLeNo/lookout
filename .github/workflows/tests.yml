@@ -1,0 +1,73 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    outputs:
+      lecteur: ${{ steps.portee.outputs.lecteur }}
+      trousse: ${{ steps.trousse.outputs.passee }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --locked
+      - name: Ce que la pull request touche
+        id: portee
+        if: github.event_name == 'pull_request'
+        run: |
+          # Un seul lecteur, et rien d'autre : c'est ce que la CI peut fusionner seule.
+          fichiers="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")"
+          modes="$(printf '%s\n' "$fichiers" | sed -n 's|^lecteurs/\([^/]*\)/.*|\1|p' | sort -u)"
+          ailleurs="$(printf '%s\n' "$fichiers" | grep -v '^lecteurs/[^/]*/' || true)"
+          if [[ -z "$ailleurs" && "$(printf '%s\n' "$modes" | grep -c .)" == 1 ]]; then
+            echo "lecteur=$modes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: La trousse, sur chaque lecteur
+        id: trousse
+        run: |
+          # Le gestionnaire de services du compte, pour le lecteur systemd.
+          sudo loginctl enable-linger "$USER" || true
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for i in $(seq 1 20); do [[ -S "$XDG_RUNTIME_DIR/bus" ]] && break; sleep 0.5; done
+          cargo build --locked
+          echec=0
+          for dossier in lecteurs/*/; do
+            mode="$(basename "$dossier")"
+            code=0; ./target/debug/lookout verifier "$dossier" || code=$?
+            case "$code" in
+              0) [[ "$mode" == "${{ steps.portee.outputs.lecteur }}" ]] && echo "passee=oui" >> "$GITHUB_OUTPUT" ;;
+              3) echo "::notice::Le mode « $mode » n'existe pas dans la CI : sa trousse n'a pas tourné." ;;
+              *) echec=1 ;;
+            esac
+          done
+          exit "$echec"
+
+  # Une pull request qui ne touche qu'un lecteur, venue d'une branche du dépôt, dont la trousse a réellement
+  # tourné et passé ici : la CI la fusionne seule. Ce job ne lance aucun code de la pull request.
+  fusion:
+    needs: tests
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && needs.tests.outputs.lecteur != ''
+      && needs.tests.outputs.trousse == 'oui'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Fusionner le lecteur « ${{ needs.tests.outputs.lecteur }} »
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr merge "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --squash --match-head-commit "${{ github.event.pull_request.head.sha }}"

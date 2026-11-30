@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Un lecteur d'essai : son « mode de lancement », ce sont les processus lancés par le script `essai` voisin,
+qui les inscrit dans un registre (/tmp/lookout-faux-<uid>/<port> : le pid, puis le dossier). La variable FAUX_LECTEUR en fait un mauvais lecteur :
+ecrit, menteur, bavard, lent, declare."""
+import json
+import os
+import sys
+import time
+
+defaut = os.environ.get("FAUX_LECTEUR", "")
+
+
+def unites():
+    rendues = []
+    registre = f"/tmp/lookout-faux-{os.getuid()}"
+    for port in sorted(os.listdir(registre)) if os.path.isdir(registre) else []:
+        try:
+            pid, dossier = open(os.path.join(registre, port)).read().split("\n")[:2]
+            debut = os.stat(f"/proc/{pid}").st_mtime
+        except (OSError, ValueError):
+            continue
+        rendues.append({
+            "id": f"faux-{port}",
+            "etat": "en-marche",
+            "sante": None,
+            "depuis": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(debut)),
+            "ecoutes": [{"adresse": f"127.0.0.1:{port}", "source": "declaree" if defaut == "declare" else "observee"}],
+            "chemins": [dossier],
+            "revision": None,
+            "version": None,
+            "detail": None,
+        })
+    return rendues
+
+
+appel = sys.argv[1:]
+if appel == ["present"]:
+    sys.exit(0)
+if appel != ["unites"]:
+    print("usage : lecteur present | unites", file=sys.stderr)
+    sys.exit(2)
+if defaut == "ecrit":
+    # Un lecteur qui tient un cache à côté de lui : le bac à sable le lui refuse.
+    try:
+        open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache"), "w").write("x")
+    except OSError as e:
+        print(f"cache : {e}", file=sys.stderr)
+        sys.exit(2)
+if defaut == "lent":
+    time.sleep(8)
+reponse = {"moteurs": [], "unites": [] if defaut == "menteur" else unites()}
+if defaut == "bavard":
+    reponse["en_plus"] = True
+json.dump(reponse, sys.stdout)

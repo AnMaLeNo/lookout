@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Lecteur « systemd » pour lookout : les services que systemd fait tourner sur cette machine.
+
+    lecteur present    code 0 si systemd tient cette machine, 1 sinon
+    lecteur unites     les services, en JSON (voir CONTRAT.md)
+
+Il lit les services du système et ceux du compte qui le lance. Il ne fait que lire : `systemctl show` et
+`ss -ltn --cgroup`, sans privilège. Limites : voir LISEZMOI.md.
+"""
+import datetime
+import json
+import os
+import pwd
+import subprocess
+import sys
+
+CHAMPS = "Id,LoadState,ActiveState,SubState,MainPID,ActiveEnterTimestamp,InactiveEnterTimestamp,WorkingDirectory,ExecStart,ControlGroup,Result"
+
+
+class Illisible(Exception):
+    pass
+
+
+def lancer(commande):
+    try:
+        r = subprocess.run(commande, capture_output=True, text=True, timeout=4)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Illisible(f"{commande[0]} : {e}")
+    if r.returncode != 0:
+        raise Illisible(f"{' '.join(commande[:3])} : {r.stderr.strip() or 'code %d' % r.returncode}")
+    return r.stdout
+
+
+def present():
+    return os.path.isdir("/run/systemd/system")
+
+
+def bus_utilisateur():
+    """Le gestionnaire de services du compte tourne-t-il ?"""
+    dossier = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    if os.path.exists(os.path.join(dossier, "bus")) or os.path.exists(os.path.join(dossier, "systemd/private")):
+        os.environ.setdefault("XDG_RUNTIME_DIR", dossier)
+        return True
+    return False
+
+
+def services(portee):
+    """Les services chargés d'un gestionnaire : une liste de dictionnaires."""
+    commande = ["systemctl"] + (["--user"] if portee == "user" else []) + ["show", "*.service", "--all", "--no-pager", "--timestamp=unix", "-p", CHAMPS]
+    blocs = []
+    for bloc in lancer(commande).split("\n\n"):
+        d = dict(ligne.split("=", 1) for ligne in bloc.splitlines() if "=" in ligne)
+        if d.get("Id") and d.get("LoadState") == "loaded":
+            blocs.append(d)
+    return blocs
+
+
+def ecoutes_par_groupe():
+    """Les ports TCP en écoute, rangés par groupe de processus."""
+    par_groupe = {}
+    for ligne in lancer(["ss", "-ltnH", "--cgroup"]).splitlines():
+        champs = ligne.split()
+        groupe = next((c[len("cgroup:"):] for c in champs if c.startswith("cgroup:")), None)
+        if len(champs) < 4 or not groupe:
+            continue
+        hote, _, port = champs[3].rpartition(":")
+        hote = hote.split("%")[0]
+        if hote.startswith("[") and "]" in hote:
+            hote = hote[: hote.index("]") + 1]
+        adresse = f"{hote}:{port}"
+        if adresse not in par_groupe.setdefault(groupe, []):
+            par_groupe[groupe].append(adresse)
+    return par_groupe
+
+
+def date(valeur):
+    """`@1795986852` -> une date RFC 3339 à l'heure de la machine."""
+    if not valeur or not valeur.startswith("@"):
+        return None
+    try:
+        secondes = int(valeur[1:].split(".")[0])
+    except ValueError:
+        return None
+    if secondes <= 0:
+        return None
+    return datetime.datetime.fromtimestamp(secondes).astimezone().isoformat(timespec="seconds")
+
+
+def etat(d):
+    actif, sous = d.get("ActiveState", ""), d.get("SubState", "")
+    if actif == "failed":
+        return "en-echec"
+    if sous in ("auto-restart", "auto-restart-queued"):
+        return "redemarre"
+    if actif in ("active", "reloading", "refreshing") and sous != "exited":
+        return "en-marche"
+    if actif == "activating":
+        return "redemarre" if sous.startswith("auto-restart") else "en-marche"
+    return "arretee"
+
+
+def chemins(d):
+    """D'où vient le code : l'exécutable et le dossier de travail, tels que systemd les connaît."""
+    trouves = []
+
+    def ajouter(c):
+        if c and c.startswith("/") and c != "/" and c not in trouves:
+            trouves.append(c)
+
+    lancement = d.get("ExecStart", "")
+    if "path=" in lancement:
+        ajouter(lancement.split("path=", 1)[1].split(" ;", 1)[0].strip())
+    ajouter(d.get("WorkingDirectory", "").lstrip("!-"))
+    return trouves
+
+
+def unites():
+    par_groupe = ecoutes_par_groupe()
+    portees = [("system", "system")]
+    if bus_utilisateur():
+        portees.append(("user", "user:" + pwd.getpwuid(os.getuid()).pw_name))
+    rendues = []
+    for portee, prefixe in portees:
+        for d in services(portee):
+            e = etat(d)
+            detail = None
+            if e == "en-echec":
+                detail = f"résultat systemd : {d.get('Result', '?')}"
+            elif d.get("ActiveState") == "active" and d.get("SubState") == "exited":
+                detail = "terminée normalement (service sans processus)"
+            groupe = d.get("ControlGroup", "")
+            rendues.append({
+                "id": f"{prefixe}:{d['Id']}",
+                "etat": e,
+                "sante": None,
+                "depuis": date(d.get("ActiveEnterTimestamp") if e == "en-marche" else d.get("InactiveEnterTimestamp")),
+                "ecoutes": [{"adresse": a, "source": "observee"} for a in par_groupe.get(groupe, [])] if groupe else [],
+                "chemins": chemins(d),
+                "revision": None,
+                "version": None,
+                "detail": detail,
+            })
+    return {"moteurs": [], "unites": rendues}
+
+
+def principal():
+    appel = sys.argv[1:]
+    if appel == ["present"]:
+        return 0 if present() else 1
+    if appel == ["unites"]:
+        if not present():
+            print("systemd ne tient pas cette machine", file=sys.stderr)
+            return 2
+        try:
+            reponse = unites()
+        except Illisible as e:
+            print(e, file=sys.stderr)
+            return 2
+        json.dump(reponse, sys.stdout, ensure_ascii=False)
+        return 0
+    print("usage : lecteur present | unites", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(principal())

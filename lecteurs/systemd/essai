@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Lance ou arrête une unité d'essai pour les tests du contrat : un petit serveur web, lancé par systemd
+# (gestionnaire du compte) depuis le dossier donné.
+#
+#   essai demarrer <dossier> <port>
+#   essai arreter  <dossier> <port>
+set -euo pipefail
+action="${1:-}" dossier="${2:-}" port="${3:-}"
+[[ -n "$dossier" && "$port" =~ ^[0-9]+$ ]] || { echo "usage : essai demarrer|arreter <dossier> <port>" >&2; exit 2; }
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+unite="lookout-essai-$port"
+
+case "$action" in
+  demarrer)
+    systemd-run --user --quiet --collect --unit="$unite" --working-directory="$dossier" \
+      python3 -m http.server "$port" --bind 127.0.0.1
+    ;;
+  arreter)
+    systemctl --user stop "$unite.service" 2>/dev/null || true
+    systemctl --user reset-failed "$unite.service" 2>/dev/null || true
+    ;;
+  *)
+    echo "usage : essai demarrer|arreter <dossier> <port>" >&2; exit 2 ;;
+esac

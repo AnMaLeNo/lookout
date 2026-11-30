@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# L'unité d'essai du faux lecteur : un serveur web lancé en arrière-plan depuis le dossier donné.
+set -euo pipefail
+action="$1" dossier="$2" port="$3"
+registre="/tmp/lookout-faux-$(id -u)"; mkdir -p "$registre"
+case "$action" in
+  demarrer)
+    cd "$dossier"
+    cat > serveur.py <<'PY'
+import http.server, sys
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), http.server.SimpleHTTPRequestHandler).serve_forever()
+PY
+    nohup python3 serveur.py - "$port" >/dev/null 2>&1 &
+    printf '%s\n%s\n' "$!" "$dossier" > "$registre/$port"
+    ;;
+  arreter)
+    [[ -f "$registre/$port" ]] && kill "$(head -1 "$registre/$port")" 2>/dev/null || true
+    rm -f "$registre/$port"
+    ;;
+  *) exit 2 ;;
+esac

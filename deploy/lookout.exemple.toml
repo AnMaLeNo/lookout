@@ -1,0 +1,37 @@
+# Les réglages de lookout : ce qui se règle une fois par machine, et jamais par app.
+
+# Le nom de la machine, tel qu'il s'affiche.
+machine = "agent-pc"
+
+# Les racines de production : tout ce qui est en production a son code sous l'une d'elles.
+# Une app = un sous-dossier direct d'une racine.
+racines = ["/home/agent/prod"]
+
+# Le socket Unix où lookout répond (mode 0660 : le droit d'y accéder est le droit sur le fichier).
+socket = "/home/agent/prod/lookout/data/lookout.sock"
+
+# Les groupes de processus du système, à ne pas prendre pour des apps quand ils tiennent un port ouvert.
+# Ce sont les noms que donne `ss -ltn --cgroup` (le dernier élément du groupe) ; `*` vaut n'importe quoi.
+systeme = ["ssh.socket", "ssh.service", "tailscaled.service", "traefik.service"]
+
+# La bibliothèque des lecteurs. Par défaut : le dossier lecteurs/ du dépôt d'où vient le binaire.
+# lecteurs = "/home/agent/prod/lookout/repo/lecteurs"
+
+# « exige » (défaut) : un lecteur ne tourne que dans le bac à sable. « sans » : à n'écrire qu'en
+# connaissance de cause, sur un noyau sans Landlock.
+# bac_a_sable = "exige"
+
+# L'API de Traefik, par une écoute locale réservée à cet usage (voir README, « Ouvrir l'API de Traefik »).
+[traefik]
+api = "http://127.0.0.1:8099"
+# mot_de_passe = "/chemin/vers/un/fichier"     # « compte:mot de passe », si l'écoute en demande un
+
+# Ce que veut dire chaque point d'entrée de Traefik sur cette machine.
+[points_entree]
+tailnet = "tailnet"
+tunnel = "public"
+
+# portier, s'il est installé : le socket de son API locale, et le motif de son middleware chez Traefik.
+# [portier]
+# socket = "/home/agent/prod/portier/data/portier.sock"
+# middleware = "portier@*"

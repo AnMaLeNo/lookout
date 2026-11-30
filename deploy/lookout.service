@@ -1,0 +1,14 @@
+# Service utilisateur : l'API de lookout, sur le socket Unix de ses réglages.
+#   cp deploy/lookout.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now lookout
+[Unit]
+Description=lookout : ce qui tourne en production sur cette machine
+
+[Service]
+Environment=LOOKOUT_REGLAGES=%h/prod/lookout/data/lookout.toml
+ExecStart=%h/prod/lookout/repo/target/release/lookout serve
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
