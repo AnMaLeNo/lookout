@@ -186,10 +186,8 @@ pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
     let middleware_portier = r.portier.as_ref().map(|p| p.middleware.as_str());
     let mut adresses_de: HashMap<usize, Vec<Adresse>> = HashMap::new();
     let mut orphelines: Vec<Adresse> = Vec::new();
-    let mut cibles_servies: BTreeSet<String> = BTreeSet::new();
     let mut constats_de: HashMap<usize, Vec<Constat>> = HashMap::new();
     for route in &routes {
-        cibles_servies.extend(route.cibles.iter().cloned());
         let cibles: Vec<Cible> = route.cibles.iter().map(|c| Cible { adresse: c.clone(), repond: lu.repondent.contains(c) }).collect();
         // L'unité qui tient une des cibles : une écoute observée d'abord, déclarée sinon.
         let tient = |source: Source| unites.iter().position(|u| u.lue.ecoutes.iter().any(|e| e.source == source && route.cibles.iter().any(|c| outils::repond_pour(&e.adresse, c))));
@@ -273,19 +271,12 @@ pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
         }
         let adresse = e.adresse();
         let proprietaire = unites.iter().position(|u| u.lue.ecoutes.iter().any(|x| x.source == Source::Observee && outils::adresse(&x.adresse) == Some((e.ip.clone(), e.port))));
-        let servie = cibles_servies.iter().any(|c| outils::repond_pour(&adresse, c));
+        // Un port ouvert hors boucle locale se joint sans passer par Traefik, même si Traefik le vise aussi :
+        // il est toujours donné comme adresse directe.
         match proprietaire {
-            Some(i) if app_de[i].is_some() => {
-                if !servie {
-                    directes_de.entry(i).or_default().push(Directe { adresse, unite: unites[i].lue.id.clone() });
-                }
-            }
+            Some(i) if app_de[i].is_some() => directes_de.entry(i).or_default().push(Directe { adresse, unite: unites[i].lue.id.clone() }),
             _ if systeme(e.feuille()) => {}
-            Some(i) => {
-                if !servie {
-                    directes_de.entry(i).or_default().push(Directe { adresse, unite: unites[i].lue.id.clone() });
-                }
-            }
+            Some(i) => directes_de.entry(i).or_default().push(Directe { adresse, unite: unites[i].lue.id.clone() }),
             None => {
                 let moteur = e.feuille().and_then(|f| moteurs.iter().find(|(_, m)| motif(m, f)).map(|(mode, _)| mode.clone()));
                 let tenu_par = match (e.feuille(), moteur) {
@@ -576,11 +567,16 @@ mod tests {
     }
 
     #[test]
-    fn un_port_servi_par_traefik_n_est_pas_une_adresse_directe() {
+    fn un_port_ouvert_reste_une_adresse_directe_meme_servi_par_traefik() {
+        // Traefik vise l'adresse Tailscale du service : on le joint aussi sans passer par Traefik, donc sans portier.
         let unites = vec![unite("front.service", Etat::EnMarche, &["100.70.22.49:8765"], &["/prod/aw/bin/aw"])];
         let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![route("aw", "agent.exemple.test", "tunnel", "100.70.22.49:8765", &[])], vec![ecoute("100.70.22.49", 8765, "/front.service")], &["aw"]));
-        assert!(r.apps[0].directes.is_empty());
+        assert_eq!(r.apps[0].directes.len(), 1);
         assert_eq!(r.apps[0].adresses.len(), 1);
+        // Une cible sur la boucle locale ne se joint que par Traefik : pas d'adresse directe.
+        let unites = vec![unite("a.service", Etat::EnMarche, &["127.0.0.1:3000"], &["/prod/aw/x"])];
+        let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![route("a", "a.exemple.test", "tunnel", "127.0.0.1:3000", &[])], vec![ecoute("127.0.0.1", 3000, "/a.service")], &["aw"]));
+        assert!(r.apps[0].directes.is_empty());
     }
 
     #[test]

@@ -28,7 +28,8 @@ lookout ne demande que deux choses à la machine, et c'est ce qui rend sa liste 
 1. **Tout ce qui est servi en HTTP passe par Traefik**, tunnel compris. On ne peut alors pas être en ligne
    sans figurer dans la liste des routes. Pour le reste (un broker MQTT publié sur le réseau local), un port
    ouvert tenu par une unité d'une app connue est une **adresse directe**, affichée comme telle ; seul un port
-   que personne ne réclame est un écart.
+   que personne ne réclame est un écart. Un port ouvert hors boucle locale reste une adresse directe même si
+   Traefik le vise aussi : on le joint sans passer par Traefik, donc sans portier.
 2. **Tout ce qui est en production a son code sous une racine de production** (`/home/agent/prod/`,
    `/srv/apps/`…). Une app = un sous-dossier direct d'une racine. C'est ce qui rend visibles les services sans
    adresse web.
