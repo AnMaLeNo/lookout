@@ -75,8 +75,8 @@ d'une racine de production, ce qui est servi par Traefik et ce qui tient un port
 1. **Il ne fait que lire.** Aucune écriture, aucun démarrage, aucun arrêt.
 2. **Il tourne sans privilège et sans réseau.** lookout le lance dans un bac à sable : aucun nouveau privilège
    (`sudo` ne marche plus), rien ne s'écrit hors d'un dossier temporaire à lui (`$TMPDIR`) et de `/dev/null`,
-   et aucune connexion TCP ne s'ouvre. **Les sockets Unix restent ouverts** : c'est par eux, et par des
-   commandes locales, qu'un lecteur parle à la machine.
+   et aucun socket IPv4 ou IPv6 ne se crée (ni TCP, ni UDP, même vers la machine elle-même). **Les sockets
+   Unix restent ouverts** : c'est par eux, et par des commandes locales, qu'un lecteur parle à la machine.
 3. **Si lire demande un droit dangereux, il passe par un relais qui ne laisse passer que les lectures utiles.**
    Le socket de Docker donne tous les droits, et même la lecture détaillée d'un conteneur rend ses secrets : un
    lecteur Docker lit à travers un relais du socket limité à la liste des conteneurs et des réseaux. Le relais
@@ -87,9 +87,14 @@ d'une racine de production, ce qui est servi par Traefik et ce qui tient un port
    « illisible », pas « arrêté ».
 6. **Il répond en moins de 5 secondes.**
 
-Ce que le bac à sable ferme aussi, et qui surprend : un lecteur ne peut pas lire `/proc/<pid>/cwd`,
-`/proc/<pid>/exe` ni `/proc/<pid>/environ` des autres processus (le noyau l'interdit à un processus enfermé).
-Il interroge le mode de lancement (`systemctl show`, l'API de Docker), pas les processus.
+Le bac à sable a deux moyens de fermer les fichiers, selon la machine : Landlock, ou bubblewrap quand le noyau
+n'a pas Landlock (celui de Raspberry Pi OS, par exemple). Un lecteur doit marcher avec les deux ; la trousse
+dit lequel a servi, et `LOOKOUT_BAC_MOYEN=landlock` ou `bwrap` force l'un ou l'autre pour l'essayer.
+
+Ce que le bac à sable ferme aussi, et qui surprend : avec Landlock, un lecteur ne peut pas lire
+`/proc/<pid>/cwd`, `/proc/<pid>/exe` ni `/proc/<pid>/environ` des autres processus (le noyau l'interdit à un
+processus enfermé). Ne compte donc pas dessus : interroge le mode de lancement (`systemctl show`, l'API de
+Docker), pas les processus.
 
 Le bac à sable empêche d'agir ; ce n'est pas une frontière de confidentialité complète. Un lecteur lit les
 fichiers que le compte de lookout peut lire.

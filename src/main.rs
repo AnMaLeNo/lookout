@@ -119,7 +119,7 @@ async fn principal(mut arguments: Vec<String>) -> Result<i32, String> {
         ["verifier", dossier] | ["verifier", dossier, "--sans-bac"] => {
             let bac = if arguments.len() == 3 { "sans" } else { "exige" };
             let b = trousse::verifier(std::path::Path::new(dossier), bac).await?;
-            println!("Lecteur « {} » (bac à sable : {})", b.mode, if bac == "sans" { "sans" } else { b.niveau.nom() });
+            println!("Lecteur « {} » (bac à sable : {})", b.mode, if bac == "sans" { "sans".to_string() } else { format!("{}, par {}", b.niveau.nom(), b.moyen.nom()) });
             if !b.present {
                 println!("  Ce mode de lancement n'existe pas sur cette machine : rien n'a pu être vérifié.");
                 return Ok(3);

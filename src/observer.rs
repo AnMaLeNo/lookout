@@ -151,7 +151,7 @@ pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
         ecarts.push(Constat::new("racine-illisible", format!("Racine de production illisible : {x}")));
     }
     if niveau == Niveau::Sans && r.bac_a_sable != "sans" {
-        ecarts.push(Constat::new("sans-bac-a-sable", "Ce noyau ne sait pas fermer le système de fichiers (Landlock) : aucun lecteur n'a été lancé."));
+        ecarts.push(Constat::new("sans-bac-a-sable", "Cette machine ne sait pas fermer le système de fichiers (ni Landlock ni bubblewrap) : aucun lecteur n'a été lancé."));
     }
     let mut etats_lecteurs = Vec::new();
     let (mut unites, mut moteurs): (Vec<Unite>, Vec<(String, String)>) = (Vec::new(), Vec::new());
@@ -375,7 +375,7 @@ pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
 }
 
 pub async fn observer(r: &Reglages) -> Rapport {
-    let niveau = tokio::task::spawn_blocking(bac::niveau).await.unwrap_or(Niveau::Sans);
+    let (niveau, _) = tokio::task::spawn_blocking(bac::niveau).await.unwrap_or((Niveau::Sans, bac::Moyen::Aucun));
     let lu = lire(r, niveau).await;
     recouper(r, niveau, lu)
 }

@@ -52,7 +52,9 @@ Traefik ne dit pas si une cible répond : sans sonde de santé réglée, il marq
 sur Traefik 3.8). lookout teste donc les cibles lui-même.
 
 Tout ce que lookout lance pour lire (les lecteurs, `git`, `ss`) tourne dans un **bac à sable** : aucun nouveau
-privilège, rien ne s'écrit, aucune connexion TCP (Landlock ; voir `src/bac.rs`).
+privilège, rien ne s'écrit, aucun socket IP ne se crée. Les fichiers sont fermés par Landlock, ou par
+bubblewrap sur un noyau sans Landlock ; le réseau, par un filtre seccomp (voir `src/bac.rs`).
+`lookout bac --niveau` dit ce que la machine sait fermer, et par quel moyen.
 
 ## Ce qu'il rend
 
@@ -106,8 +108,9 @@ curl -s --unix-socket ~/prod/lookout/data/lookout.sock http://localhost/ | jq '.
 
 ## Installer sur une machine
 
-Il faut `cargo` (Rust 1.88 ou plus), `git`, `ss` (iproute2) et un noyau avec Landlock (Linux 5.13 ; 6.7 pour
-fermer aussi le réseau aux lecteurs).
+Il faut `cargo` (Rust 1.88 ou plus), `git`, `ss` (iproute2), et de quoi fermer les fichiers aux lecteurs : un
+noyau avec Landlock (`landlock` dans `/sys/kernel/security/lsm`), ou à défaut `bwrap` (bubblewrap) et les
+espaces de noms d'utilisateur. Sans l'un ni l'autre, lookout ne lance aucun lecteur.
 
 ```
 ~/prod/lookout/
@@ -189,7 +192,7 @@ Un lecteur publié arrive sur une machine quand on y met lookout à jour, jamais
 ## Développer
 
 ```bash
-cargo test                                   # 29 tests : le recoupement, le contrat, le bac à sable, le binaire de bout en bout
+cargo test                                   # 30 tests : le recoupement, le contrat, le bac à sable, le binaire de bout en bout
 cargo run -- verifier lecteurs/systemd       # la trousse, sur un vrai lecteur
 ```
 

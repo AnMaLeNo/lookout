@@ -40,11 +40,13 @@ pub async fn lancer(bac: &str, commande: &Path, arguments: &[&str], env: &[(&str
     for (nom, valeur) in env {
         c.env(nom, valeur);
     }
-    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    // Un groupe de processus à elle : passé le délai, on arrête la commande et tout ce qu'elle a lancé.
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).process_group(0);
     let mut enfant = match c.spawn() {
         Ok(e) => e,
         Err(e) => return echec(format!("{} : {e}", commande.display())),
     };
+    let groupe = enfant.id().map(|p| p as i32);
     let (mut so, mut se) = (enfant.stdout.take().unwrap(), enfant.stderr.take().unwrap());
     let lecture = async {
         let (mut a, mut b) = (Vec::new(), Vec::new());
@@ -60,7 +62,13 @@ pub async fn lancer(bac: &str, commande: &Path, arguments: &[&str], env: &[(&str
             stderr: String::from_utf8_lossy(&b).trim().to_string(),
             duree: debut.elapsed(),
         },
-        Err(_) => echec(format!("pas de réponse en {} s", delai.as_secs())),
+        Err(_) => {
+            if let Some(g) = groupe.filter(|g| *g > 1) {
+                // SAFETY: kill avec un identifiant de groupe négatif n'atteint que le groupe créé pour cette commande.
+                unsafe { libc::kill(-g, libc::SIGKILL) };
+            }
+            echec(format!("pas de réponse en {} s", delai.as_secs()))
+        }
     }
 }
 

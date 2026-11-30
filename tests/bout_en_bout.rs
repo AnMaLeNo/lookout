@@ -12,10 +12,14 @@ fn faux() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/faux")
 }
 
-/// Ce que le noyau de cette machine sait fermer : `complet`, `partiel` ou `sans`.
+/// Ce que cette machine sait fermer (`complet`, `partiel` ou `sans`), avec le moyen donné ou celui qu'elle choisit.
+fn niveau_par(moyen: &str) -> String {
+    let s = Command::new(LOOKOUT).args(["bac", "--niveau"]).env("LOOKOUT_BAC_MOYEN", moyen).output().unwrap();
+    String::from_utf8_lossy(&s.stdout).split_whitespace().next().unwrap_or("sans").to_string()
+}
+
 fn niveau() -> String {
-    let s = Command::new(LOOKOUT).args(["bac", "--niveau"]).output().unwrap();
-    String::from_utf8_lossy(&s.stdout).trim().to_string()
+    niveau_par("")
 }
 
 fn trousse(defaut: &str) -> (i32, String) {
@@ -81,32 +85,56 @@ fn la_trousse_refuse_un_lecteur_qui_a_besoin_d_ecrire() {
     assert!(!faux().join("cache").exists(), "le lecteur a pu écrire");
 }
 
+/// Les deux moyens de fermer les fichiers (Landlock, bubblewrap) tiennent les mêmes promesses.
 #[test]
 fn le_bac_a_sable_ferme() {
-    if niveau() == "sans" {
-        return;
+    for moyen in ["landlock", "bwrap"] {
+        if niveau_par(moyen) == "sans" {
+            eprintln!("moyen « {moyen} » absent de cette machine : non vérifié");
+            continue;
+        }
+        let bac = |t: &Path, commande: &[&str]| Command::new(LOOKOUT).arg("bac").arg(t).arg("--").args(commande).env("LOOKOUT_BAC_MOYEN", moyen).env("TMPDIR", t).output().unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let dehors = tempfile::tempdir().unwrap();
+        let cible = dehors.path().join("ecrit");
+        let script = format!("touch {} 2>/dev/null; echo ecriture=$?; touch \"$TMPDIR/dedans\"; echo temporaire=$?; echo x > /dev/null; echo nul=$?", cible.display());
+        let texte = String::from_utf8_lossy(&bac(t.path(), &["sh", "-c", &script]).stdout).to_string();
+        assert!(texte.contains("ecriture=1"), "{moyen} : {texte}");
+        assert!(texte.contains("temporaire=0"), "{moyen} : {texte}");
+        assert!(texte.contains("nul=0"), "{moyen} : {texte}");
+        assert!(!cible.exists(), "{moyen}");
+        assert!(t.path().join("dedans").exists(), "{moyen}");
+        // Aucun nouveau privilège : le drapeau du noyau est posé pour la commande et ce qu'elle lance.
+        assert!(String::from_utf8_lossy(&bac(t.path(), &["grep", "NoNewPrivs", "/proc/self/status"]).stdout).contains('1'), "{moyen}");
+        // Le réseau : aucun socket IP ne se crée, même vers une écoute locale ouverte à l'instant ; un socket Unix, si.
+        let _ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let essai = "import socket\nfor nom, famille, genre in [('tcp', socket.AF_INET, socket.SOCK_STREAM), ('udp', socket.AF_INET, socket.SOCK_DGRAM), ('tcp6', socket.AF_INET6, socket.SOCK_STREAM), ('unix', socket.AF_UNIX, socket.SOCK_STREAM)]:\n    try:\n        socket.socket(famille, genre); print(nom, 'ouvert')\n    except OSError:\n        print(nom, 'ferme')";
+        let texte = String::from_utf8_lossy(&bac(t.path(), &["python3", "-c", essai]).stdout).to_string();
+        assert_eq!(texte.lines().collect::<Vec<_>>(), ["tcp ferme", "udp ferme", "tcp6 ferme", "unix ouvert"], "{moyen}");
     }
-    let t = tempfile::tempdir().unwrap();
-    let dehors = tempfile::tempdir().unwrap();
-    let cible = dehors.path().join("ecrit");
-    let script = format!("touch {} 2>/dev/null; echo ecriture=$?; touch \"$TMPDIR/dedans\"; echo temporaire=$?; echo x > /dev/null; echo nul=$?", cible.display());
-    let s = Command::new(LOOKOUT).arg("bac").arg(t.path()).args(["--", "sh", "-c", &script]).env("TMPDIR", t.path()).output().unwrap();
-    let texte = String::from_utf8_lossy(&s.stdout);
-    assert!(texte.contains("ecriture=1"), "{texte}");
-    assert!(texte.contains("temporaire=0"), "{texte}");
-    assert!(texte.contains("nul=0"), "{texte}");
-    assert!(!cible.exists());
-    assert!(t.path().join("dedans").exists());
-    // Aucun nouveau privilège : le drapeau du noyau est posé pour la commande et ce qu'elle lance.
-    let s = Command::new(LOOKOUT).arg("bac").arg(t.path()).args(["--", "grep", "NoNewPrivs", "/proc/self/status"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&s.stdout).contains('1'));
-    if niveau() == "complet" {
-        // TCP fermé : même vers une écoute locale ouverte à l'instant.
-        let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = ecoute.local_addr().unwrap().port();
-        let essai = format!("import socket,sys\ntry:\n socket.create_connection(('127.0.0.1',{port}),2); print('ouvert')\nexcept OSError as e: print('ferme')");
-        let s = Command::new(LOOKOUT).arg("bac").arg(t.path()).args(["--", "python3", "-c", &essai]).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&s.stdout).trim(), "ferme");
+}
+
+/// Passé le délai, la commande est arrêtée avec tout ce qu'elle a lancé, quel que soit le moyen.
+#[test]
+fn un_lecteur_trop_lent_ne_reste_pas_en_vie() {
+    for moyen in ["landlock", "bwrap"] {
+        if niveau_par(moyen) == "sans" {
+            continue;
+        }
+        // Une marque dans l'environnement, pour reconnaître les processus de cet essai-ci (d'autres tests
+        // lancent le même lecteur lent au même moment).
+        let marque = format!("LOOKOUT_ESSAI_MARQUE={}-{moyen}", std::process::id());
+        let (nom, valeur) = marque.split_once('=').unwrap();
+        let s = Command::new(LOOKOUT).arg("verifier").arg(faux()).env("FAUX_LECTEUR", "lent").env("LOOKOUT_BAC_MOYEN", moyen).env(nom, valeur).output().unwrap();
+        assert_eq!(s.status.code(), Some(1), "{moyen}");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let restes: Vec<String> = std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter(|e| std::fs::read(e.path().join("environ")).is_ok_and(|env| env.split(|o| *o == 0).any(|v| v == marque.as_bytes())))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(restes.is_empty(), "{moyen} : des processus du lecteur tournent encore ({restes:?})");
     }
 }
 

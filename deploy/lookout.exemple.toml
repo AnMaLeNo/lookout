@@ -17,8 +17,8 @@ systeme = ["ssh.socket", "ssh.service", "tailscaled.service", "traefik.service"]
 # La bibliothèque des lecteurs. Par défaut : le dossier lecteurs/ du dépôt d'où vient le binaire.
 # lecteurs = "/home/agent/prod/lookout/repo/lecteurs"
 
-# « exige » (défaut) : un lecteur ne tourne que dans le bac à sable. « sans » : à n'écrire qu'en
-# connaissance de cause, sur un noyau sans Landlock.
+# « exige » (défaut) : un lecteur ne tourne que dans le bac à sable (Landlock, ou bubblewrap à défaut).
+# « sans » : à n'écrire qu'en connaissance de cause, sur une machine qui n'a ni l'un ni l'autre.
 # bac_a_sable = "exige"
 
 # L'API de Traefik, par une écoute locale réservée à cet usage (voir README, « Ouvrir l'API de Traefik »).

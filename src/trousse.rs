@@ -22,6 +22,7 @@ pub struct Bilan {
     /// `false` : le mode de lancement n'existe pas sur cette machine, rien n'a pu être vérifié.
     pub present: bool,
     pub niveau: Niveau,
+    pub moyen: bac::Moyen,
     pub verdicts: Vec<Verdict>,
 }
 
@@ -77,8 +78,8 @@ pub async fn verifier(dossier_lecteur: &Path, bac: &str) -> Result<Bilan, String
     if !dossier_lecteur.join("LISEZMOI.md").is_file() {
         return Err(format!("{} : il manque LISEZMOI.md", dossier_lecteur.display()));
     }
-    let niveau = tokio::task::spawn_blocking(bac::niveau).await.unwrap_or(Niveau::Sans);
-    let mut b = Bilan { mode, present: false, niveau, verdicts: Vec::new() };
+    let (niveau, moyen) = tokio::task::spawn_blocking(bac::niveau).await.unwrap_or((Niveau::Sans, bac::Moyen::Aucun));
+    let mut b = Bilan { mode, present: false, niveau, moyen, verdicts: Vec::new() };
     let mut note = |nom: &'static str, r: Result<String, String>| {
         let ok = r.is_ok();
         b.verdicts.push(Verdict { nom, ok, detail: r.unwrap_or_else(|e| e) });
@@ -200,8 +201,8 @@ pub async fn verifier(dossier_lecteur: &Path, bac: &str) -> Result<Bilan, String
         "le lecteur a tourné fermé (ni écriture, ni privilège)",
         match (bac, niveau) {
             ("sans", _) | (_, Niveau::Sans) => Err("bac à sable absent sur cette machine : ce point n'a pas pu être vérifié".into()),
-            (_, Niveau::Partiel) => Ok("fichiers fermés ; ce noyau ne sait pas fermer le réseau".into()),
-            (_, Niveau::Complet) => Ok("fichiers et TCP fermés".into()),
+            (_, Niveau::Partiel) => Ok(format!("fichiers fermés par {} ; le réseau n'a pas pu l'être", moyen.nom())),
+            (_, Niveau::Complet) => Ok(format!("fichiers fermés par {}, réseau fermé", moyen.nom())),
         },
     );
     Ok(b)
