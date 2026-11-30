@@ -198,7 +198,7 @@ pub async fn verifier(dossier_lecteur: &Path, bac: &str) -> Result<Bilan, String
         },
     );
     note(
-        "le lecteur a tourné fermé (ni écriture, ni privilège)",
+        "le lecteur a tourné dans le bac à sable (ni écriture, ni privilège, ni réseau)",
         match (bac, niveau) {
             ("sans", _) | (_, Niveau::Sans) => Err("bac à sable absent sur cette machine : ce point n'a pas pu être vérifié".into()),
             (_, Niveau::Partiel) => Ok(format!("fichiers fermés par {} ; le réseau n'a pas pu l'être", moyen.nom())),

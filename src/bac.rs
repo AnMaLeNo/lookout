@@ -13,8 +13,10 @@
 //! - **Le réseau** (seccomp) : aucun socket IPv4 ni IPv6 ne se crée, donc ni TCP ni UDP. Les sockets Unix et
 //!   netlink restent ouverts : c'est par eux qu'on parle à systemd, à Docker, à Incus ou au noyau (`ss`).
 //!
-//! Ce n'est pas une frontière de confidentialité complète : un lecteur lit les fichiers que le compte de
-//! lookout peut lire.
+//! Ce que ce bac ne ferme pas : les sockets Unix. Si le compte de lookout peut commander quelque chose par
+//! un socket (le gestionnaire de services du compte, Docker, Incus), ce qu'on enferme ici le peut aussi. Le bac
+//! protège d'un lecteur maladroit, pas d'un lecteur malveillant (voir CONTRAT.md). Ce n'est pas non plus une
+//! frontière de confidentialité : un lecteur lit les fichiers que le compte de lookout peut lire.
 
 use landlock::{ABI, Access, AccessFs, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus};
 use std::os::unix::process::CommandExt;

@@ -72,7 +72,9 @@ d'une racine de production, ce qui est servi par Traefik et ce qui tient un port
 
 ## Ce qu'un lecteur doit respecter
 
-1. **Il ne fait que lire.** Aucune écriture, aucun démarrage, aucun arrêt.
+1. **Il ne fait que lire.** Aucune écriture, aucun démarrage, aucun arrêt, aucun ordre donné au mode de
+   lancement. C'est la règle que le bac à sable ne garantit pas entièrement : voir « Ce que le bac à sable
+   ne ferme pas ».
 2. **Il tourne sans privilège et sans réseau.** lookout le lance dans un bac à sable : aucun nouveau privilège
    (`sudo` ne marche plus), rien ne s'écrit hors d'un dossier temporaire à lui (`$TMPDIR`) et de `/dev/null`,
    et aucun socket IPv4 ou IPv6 ne se crée (ni TCP, ni UDP, même vers la machine elle-même). **Les sockets
@@ -86,6 +88,28 @@ d'une racine de production, ce qui est servi par Traefik et ce qui tient un port
    vide et le code 0. La seconde : le code 2 et un message sur la sortie d'erreur. lookout affiche alors
    « illisible », pas « arrêté ».
 6. **Il répond en moins de 5 secondes.**
+
+### Ce que le bac à sable ne ferme pas
+
+**Le canal par lequel un lecteur lit est souvent aussi un canal de commande, et le bac à sable ne sait pas
+distinguer les deux.** Vérifié : un programme enfermé qui peut parler au gestionnaire de services du compte
+(`systemctl --user`, donc `systemd-run --user`) peut lui faire lancer n'importe quelle commande, hors du bac.
+De même, le socket de Docker ou celui d'Incus, si le compte de lookout peut les ouvrir, donnent tous les
+droits.
+
+Deux conséquences :
+
+- Pour Docker, Incus et les modes du même genre : le compte de lookout **ne doit pas** pouvoir ouvrir leur
+  socket (pas dans le groupe `docker`, ni `incus-admin`), et le lecteur passe par un relais limité aux
+  lectures (règle 3).
+- Pour systemd, il n'y a pas de relais aujourd'hui : le lecteur `systemd` lit par `systemctl show`, et ce qui
+  garantit qu'il ne fait que cela, c'est sa relecture, pas le noyau.
+
+Le bac à sable protège donc d'un lecteur maladroit (il ne peut ni écrire, ni prendre de privilège, ni joindre
+le réseau), pas d'un lecteur malveillant. **Un lecteur est du code à qui l'on fait confiance** : il n'entre
+dans la bibliothèque que par le dépôt, et n'arrive sur une machine qu'avec une mise à jour voulue de lookout.
+
+### Les deux moyens
 
 Le bac à sable a deux moyens de fermer les fichiers, selon la machine : Landlock, ou bubblewrap quand le noyau
 n'a pas Landlock (celui de Raspberry Pi OS, par exemple). Un lecteur doit marcher avec les deux ; la trousse

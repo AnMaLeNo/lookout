@@ -56,6 +56,12 @@ privilège, rien ne s'écrit, aucun socket IP ne se crée. Les fichiers sont fer
 bubblewrap sur un noyau sans Landlock ; le réseau, par un filtre seccomp (voir `src/bac.rs`).
 `lookout bac --niveau` dit ce que la machine sait fermer, et par quel moyen.
 
+Ce bac à sable protège d'un lecteur maladroit, pas d'un lecteur malveillant : le canal par lequel un lecteur
+lit (le gestionnaire de services du compte, le socket de Docker) sait souvent aussi recevoir des ordres, et
+le bac à sable ne distingue pas les deux. Un lecteur reste du code à qui l'on fait confiance ; le détail est
+dans [CONTRAT.md](CONTRAT.md), « Ce que le bac à sable ne ferme pas ». Sur une machine à Docker ou à Incus,
+le compte de lookout ne doit pas pouvoir ouvrir leur socket.
+
 ## Ce qu'il rend
 
 Une liste d'apps. Pour chacune : ses clones, ses unités, ses adresses (avec l'accès, adresse par adresse), ses
