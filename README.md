@@ -70,7 +70,7 @@ adresses directes, et deux listes de constats.
   | `route-sans-unite` | une route mène à une cible qu'aucune unité connue ne tient |
   | `port-non-reclame` | un port est ouvert hors boucle locale et aucune unité ne le réclame |
   | `revision-differente` | le commit qui tourne n'est pas celui du clone |
-  | `clone-plus-recent` | le clone a changé de commit après le démarrage de l'unité |
+  | `clone-plus-recent` | le clone a changé de commit après le démarrage de l'unité (pour un dépôt qui contient plusieurs apps : d'une façon qui touche le dossier de celle-ci) |
   | `unite-en-echec`, `unite-en-mauvaise-sante` | le mode de lancement le dit lui-même |
   | `unite-entre-deux-apps` | une unité a du code sous deux apps : lookout ne choisit pas |
   | `lecteur-illisible`, `traefik-illisible`, `ports-illisibles`, `portier-illisible`, `racine-illisible`, | une source n'a pas pu être lue : ce qu'elle aurait dit manque |
@@ -191,7 +191,7 @@ Un lecteur publié arrive sur une machine quand on y met lookout à jour, jamais
 ## Développer
 
 ```bash
-cargo test                                   # 28 tests : le recoupement, le contrat, le binaire de bout en bout
+cargo test                                   # 29 tests : le recoupement, le contrat, le binaire de bout en bout
 cargo run -- verifier lecteurs/systemd       # la trousse, sur un vrai lecteur
 ```
 
