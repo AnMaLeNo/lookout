@@ -90,7 +90,7 @@ pub async fn lire(r: &Reglages) -> Lu {
         taches.spawn(async move {
             let mut lus = Vec::new();
             for d in clones::trouver(&dossier) {
-                if let Some(c) = clones::lire(&d, &dossier).await {
+                if let Some(c) = clones::lire(&d).await {
                     lus.push(c);
                 }
             }

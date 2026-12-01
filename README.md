@@ -31,8 +31,11 @@ lookout ne demande que deux choses à la machine, et c'est ce qui rend sa liste 
    que personne ne réclame est un écart. Un port ouvert hors boucle locale reste une adresse directe même si
    Traefik le vise aussi : on le joint sans passer par Traefik, donc sans portier.
 2. **Tout ce qui est en production a son code sous une racine de production** (`/home/agent/prod/`,
-   `/srv/apps/`…). Une app = un sous-dossier direct d'une racine. C'est ce qui rend visibles les services sans
-   adresse web.
+   `/srv/apps/`…). Une app = un sous-dossier direct d'une racine, et **son code est un clone à elle**, sous ce
+   dossier (`<app>/repo`, ou le dossier lui-même). C'est ce qui rend visibles les services sans adresse web, et
+   ce qui donne à chaque app sa version. lookout ne cherche pas de dépôt au-dessus du dossier d'une app : une
+   app rangée dans le dépôt d'autre chose (un dépôt de configuration qui en contient plusieurs) s'affiche
+   « pas de clone ». C'est voulu : lookout ne se plie pas à un rangement, c'est le rangement qui suit la règle.
 
 Le mode de lancement, lui, est libre : systemd, Docker, Incus, autre chose. Ce qui en dépend est isolé dans
 un **lecteur**, et lookout ne fournit que le contrat des lecteurs : voir [CONTRAT.md](CONTRAT.md).
@@ -45,7 +48,7 @@ un **lecteur**, et lookout ne fournit que le contrat des lecteurs : voir [CONTRA
 | les cibles | si chacune répond | une connexion TCP, au moment de la lecture |
 | les ports | ce qui écoute hors boucle locale, et quel groupe de processus le tient | `ss -ltn --cgroup` |
 | les lecteurs | ce que chaque mode de lancement fait tourner | `lecteurs/<mode>/lecteur unites` |
-| les clones | le commit de chaque clone sous le dossier de l'app (à défaut, du dépôt qui contient ce dossier), son retard au dernier fetch, ses modifications | `git`, sans jamais faire de fetch |
+| les clones | le commit de chaque clone sous le dossier de l'app, son retard au dernier fetch, ses modifications | `git`, sans jamais faire de fetch |
 | portier | pour chaque nom d'hôte : protégé ou ouvert, combien d'invités | son API locale (`POST /lire` sur son socket Unix) |
 
 Une route écrite vers l'API ou le tableau de bord de Traefik (`api@internal`, `dashboard@internal`) est une
@@ -75,7 +78,7 @@ adresses directes, et deux listes de constats.
   | `route-sans-unite` | une route mène à une cible qu'aucune unité connue ne tient |
   | `port-non-reclame` | un port est ouvert hors boucle locale et aucune unité ne le réclame |
   | `revision-differente` | le commit qui tourne n'est pas celui du clone |
-  | `clone-plus-recent` | le clone a changé de commit après le démarrage de l'unité (pour un dépôt qui contient plusieurs apps : d'une façon qui touche le dossier de celle-ci) |
+  | `clone-plus-recent` | le clone a changé de commit après le démarrage de l'unité |
   | `unite-en-echec`, `unite-en-mauvaise-sante` | le mode de lancement le dit lui-même |
   | `unite-entre-deux-apps` | une unité a du code sous deux apps : lookout ne choisit pas |
   | `lecteur-illisible`, `traefik-illisible`, `ports-illisibles`, `portier-illisible`, `racine-illisible`, | une source n'a pas pu être lue : ce qu'elle aurait dit manque |
@@ -197,7 +200,7 @@ Un lecteur publié arrive sur une machine quand on y met lookout à jour, jamais
 ## Développer
 
 ```bash
-cargo test                                   # 31 tests : le recoupement, le contrat, le binaire de bout en bout
+cargo test                                   # 30 tests : le recoupement, le contrat, le binaire de bout en bout
 cargo run -- verifier lecteurs/systemd       # la trousse, sur un vrai lecteur
 ```
 
