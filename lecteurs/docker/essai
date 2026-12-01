@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Lance ou arrête une unité d'essai pour les tests du contrat : un petit serveur web dans un conteneur, lancé
+# par `docker compose` depuis le dossier donné, publié sur 127.0.0.1:<port>.
+#
+#   essai demarrer <dossier> <port>
+#   essai arreter  <dossier> <port>
+set -euo pipefail
+action="${1:-}" dossier="${2:-}" port="${3:-}"
+[[ -n "$dossier" && "$port" =~ ^[0-9]+$ ]] || { echo "usage : essai demarrer|arreter <dossier> <port>" >&2; exit 2; }
+projet="lookout-essai-$port"
+fichier="$dossier/compose.yml"
+
+case "$action" in
+  demarrer)
+    cat > "$fichier" <<EOF
+services:
+  essai:
+    image: busybox:1.37
+    command: ["httpd", "-f", "-p", "$port"]
+    init: true
+    ports:
+      - "127.0.0.1:$port:$port"
+EOF
+    docker compose -p "$projet" --project-directory "$dossier" -f "$fichier" up -d --quiet-pull >/dev/null 2>&1 \
+      || docker compose -p "$projet" --project-directory "$dossier" -f "$fichier" up -d
+    ;;
+  arreter)
+    docker compose -p "$projet" down --timeout 2 --remove-orphans >/dev/null 2>&1 || true
+    rm -f "$fichier"
+    ;;
+  *)
+    echo "usage : essai demarrer|arreter <dossier> <port>" >&2; exit 2 ;;
+esac
