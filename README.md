@@ -9,7 +9,7 @@ lectures et dit ce qui ne concorde pas. Rien n'est noté à la main par app : un
 
 ```
 $ lookout
-agent-pc — lu le 2026-12-01T00:00:33+01:00 (bac à sable des lecteurs : complet)
+agent-pc — lu le 2026-12-01T00:00:33+01:00
 
 offer42  (d33ef55)
   en marche  user:agent:offer42.service (systemd), depuis le 2026-11-29T22:14:12+01:00
@@ -51,16 +51,9 @@ un **lecteur**, et lookout ne fournit que le contrat des lecteurs : voir [CONTRA
 Traefik ne dit pas si une cible répond : sans sonde de santé réglée, il marque `UP` une cible morte (vérifié
 sur Traefik 3.8). lookout teste donc les cibles lui-même.
 
-Tout ce que lookout lance pour lire (les lecteurs, `git`, `ss`) tourne dans un **bac à sable** : aucun nouveau
-privilège, rien ne s'écrit, aucun socket IP ne se crée. Les fichiers sont fermés par Landlock, ou par
-bubblewrap sur un noyau sans Landlock ; le réseau, par un filtre seccomp (voir `src/bac.rs`).
-`lookout bac --niveau` dit ce que la machine sait fermer, et par quel moyen.
-
-Ce bac à sable protège d'un lecteur maladroit, pas d'un lecteur malveillant : le canal par lequel un lecteur
-lit (le gestionnaire de services du compte, le socket de Docker) sait souvent aussi recevoir des ordres, et
-le bac à sable ne distingue pas les deux. Un lecteur reste du code à qui l'on fait confiance ; le détail est
-dans [CONTRAT.md](CONTRAT.md), « Ce que le bac à sable ne ferme pas ». Sur une machine à Docker ou à Incus,
-le compte de lookout ne doit pas pouvoir ouvrir leur socket.
+lookout ne fait que lire : aucune écriture, aucun `git fetch`, aucun déploiement. Les lecteurs, eux, sont du
+code à qui l'on fait confiance : ils tournent avec les droits du compte de lookout, sans enfermement, et
+n'entrent dans la bibliothèque que par ce dépôt (voir [CONTRAT.md](CONTRAT.md)).
 
 ## Ce qu'il rend
 
@@ -80,7 +73,7 @@ adresses directes, et deux listes de constats.
   | `clone-plus-recent` | le clone a changé de commit après le démarrage de l'unité |
   | `unite-en-echec`, `unite-en-mauvaise-sante` | le mode de lancement le dit lui-même |
   | `unite-entre-deux-apps` | une unité a du code sous deux apps : lookout ne choisit pas |
-  | `lecteur-illisible`, `traefik-illisible`, `ports-illisibles`, `portier-illisible`, `racine-illisible`, `sans-bac-a-sable` | une source n'a pas pu être lue : ce qu'elle aurait dit manque |
+  | `lecteur-illisible`, `traefik-illisible`, `ports-illisibles`, `portier-illisible`, `racine-illisible`, | une source n'a pas pu être lue : ce qu'elle aurait dit manque |
 
 - **Les faits** ne se qualifient qu'avec l'intention, que lookout ne connaît pas : `rien-ne-tourne` (un dossier
   de production sans unité : un projet arrêté exprès ?), `tout-est-arrete`, `modifications-locales`.
@@ -114,9 +107,8 @@ curl -s --unix-socket ~/prod/lookout/data/lookout.sock http://localhost/ | jq '.
 
 ## Installer sur une machine
 
-Il faut `cargo` (Rust 1.88 ou plus), `git`, `ss` (iproute2), et de quoi fermer les fichiers aux lecteurs : un
-noyau avec Landlock (`landlock` dans `/sys/kernel/security/lsm`), ou à défaut `bwrap` (bubblewrap) et les
-espaces de noms d'utilisateur. Sans l'un ni l'autre, lookout ne lance aucun lecteur.
+Il faut `cargo` (Rust 1.88 ou plus), `git` et `ss` (iproute2, avec `--cgroup`). Le compte sous lequel lookout
+tourne doit pouvoir lire ce que ses lecteurs lisent : chaque lecteur dit dans son LISEZMOI ce qu'il lui faut.
 
 ```
 ~/prod/lookout/
@@ -198,7 +190,7 @@ Un lecteur publié arrive sur une machine quand on y met lookout à jour, jamais
 ## Développer
 
 ```bash
-cargo test                                   # 30 tests : le recoupement, le contrat, le bac à sable, le binaire de bout en bout
+cargo test                                   # 28 tests : le recoupement, le contrat, le binaire de bout en bout
 cargo run -- verifier lecteurs/systemd       # la trousse, sur un vrai lecteur
 ```
 
@@ -208,7 +200,6 @@ src/observer.rs   lire les sources, recouper, dire les écarts
 src/modele.rs     les formes : le contrat du lecteur, le rapport
 src/lecteurs.rs   trouver et lancer les lecteurs, vérifier leur réponse
 src/trousse.rs    les tests du contrat
-src/bac.rs        le bac à sable
 src/traefik.rs    les routes        src/ports.rs    les ports ouverts
 src/clones.rs     les clones git    src/portier.rs  portier
 src/serveur.rs    l'API             src/reglages.rs les réglages de la machine

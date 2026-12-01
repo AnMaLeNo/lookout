@@ -5,7 +5,7 @@
     lecteur unites     les services, en JSON (voir CONTRAT.md)
 
 Il lit les services du système et ceux du compte qui le lance. Il ne fait que lire : `systemctl show` et
-`ss -ltn --cgroup`, sans privilège. Limites : voir LISEZMOI.md.
+`ss -ltn --cgroup`. Limites : voir LISEZMOI.md.
 """
 import datetime
 import json
@@ -100,7 +100,7 @@ def etat(d):
 
 
 def chemins(d):
-    """D'où vient le code : l'exécutable et le dossier de travail, tels que systemd les connaît."""
+    """D'où vient le code : l'exécutable et le dossier de travail, selon systemd puis selon le processus lui-même."""
     trouves = []
 
     def ajouter(c):
@@ -111,6 +111,14 @@ def chemins(d):
     if "path=" in lancement:
         ajouter(lancement.split("path=", 1)[1].split(" ;", 1)[0].strip())
     ajouter(d.get("WorkingDirectory", "").lstrip("!-"))
+    # Ce que le processus principal est réellement, quand le compte de lookout peut le lire.
+    pid = d.get("MainPID", "0")
+    if pid.isdigit() and int(pid) > 0:
+        for lien in ("exe", "cwd"):
+            try:
+                ajouter(os.readlink(f"/proc/{pid}/{lien}").removesuffix(" (deleted)"))
+            except OSError:
+                pass
     return trouves
 
 

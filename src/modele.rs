@@ -239,8 +239,6 @@ pub struct Rapport {
     pub machine: String,
     pub lu_le: String,
     pub version: String,
-    /// `complet`, `partiel` (le réseau n'est pas fermé aux lecteurs) ou `sans`.
-    pub bac_a_sable: String,
     pub apps: Vec<App>,
     /// Les routes dont la cible n'appartient à aucune unité connue.
     pub routes_orphelines: Vec<Adresse>,

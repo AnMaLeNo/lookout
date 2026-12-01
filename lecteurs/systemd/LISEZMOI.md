@@ -10,7 +10,9 @@ groupe.
 
 - `systemctl show '*.service' --all` pour l'état, la date, l'exécutable et le dossier de travail ;
 - `ss -ltn --cgroup` pour les ports ouverts, rattachés au service par son groupe de processus : une écoute est
-  donc toujours `observee`.
+  donc toujours `observee` ;
+- `/proc/<pid>/exe` et `/proc/<pid>/cwd` du processus principal, quand le compte de lookout peut les lire (ses
+  propres processus ; tous, s'il est root).
 
 `chemins` contient l'exécutable et le dossier de travail. `revision`, `version` et `sante` valent toujours
 `null` : systemd ne les connaît pas.
@@ -21,9 +23,9 @@ Un service terminé normalement sans processus (`active (exited)`) est rendu `ar
 
 **Limites connues**
 
-- Un service dont le code n'est ni son exécutable ni son dossier de travail (un interpréteur de `/usr/bin`
-  lancé sur un script donné en argument, sans `WorkingDirectory=`) n'a aucun chemin sous son app : lookout ne
-  peut pas le rattacher. Règle `WorkingDirectory=` dans l'unité.
+- Un service d'un autre compte dont le code n'est ni son exécutable ni son dossier de travail (un interpréteur
+  de `/usr/bin` lancé sur un script donné en argument, sans `WorkingDirectory=`) n'a aucun chemin sous son app :
+  lookout ne peut pas le rattacher. Règle `WorkingDirectory=` dans l'unité.
 
 - Les services des gestionnaires d'**autres comptes** (`systemctl --user` de quelqu'un d'autre) ne sont pas
   lus. Leurs ports ouverts apparaîtront chez lookout comme « non réclamés », avec le nom de leur groupe.

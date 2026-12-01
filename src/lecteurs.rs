@@ -1,5 +1,8 @@
-//! Les lecteurs : lookout les trouve dans la bibliothèque, les lance dans le bac à sable et vérifie que leur
-//! réponse tient le contrat (voir CONTRAT.md). Une réponse hors contrat vaut « illisible », jamais « rien ».
+//! Les lecteurs : lookout les trouve dans la bibliothèque, les lance et vérifie que leur réponse tient le
+//! contrat (voir CONTRAT.md). Une réponse hors contrat vaut « illisible », jamais « rien ».
+//!
+//! Un lecteur tourne avec les droits du compte de lookout, sans enfermement : c'est du code de confiance, qui
+//! n'entre dans la bibliothèque que par le dépôt.
 
 use crate::modele::{EtatLecteur, ReponseLecteur, Unite};
 use crate::outils;
@@ -67,8 +70,8 @@ pub struct Lecture {
 }
 
 /// `lecteur present` : `Ok(true)` si le mode existe ici, `Ok(false)` sinon, `Err` si le lecteur n'a pas su le dire.
-pub async fn present(bac: &str, l: &Lecteur) -> Result<bool, String> {
-    let s = outils::lancer(bac, &l.executable, &["present"], &[], DELAI).await;
+pub async fn present(l: &Lecteur) -> Result<bool, String> {
+    let s = outils::lancer(&l.executable, &["present"], &[], DELAI).await;
     match s.code {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
@@ -78,8 +81,8 @@ pub async fn present(bac: &str, l: &Lecteur) -> Result<bool, String> {
 }
 
 /// `lecteur unites`, vérifié.
-pub async fn unites(bac: &str, l: &Lecteur) -> (Result<ReponseLecteur, String>, Duration) {
-    let s = outils::lancer(bac, &l.executable, &["unites"], &[], DELAI).await;
+pub async fn unites(l: &Lecteur) -> (Result<ReponseLecteur, String>, Duration) {
+    let s = outils::lancer(&l.executable, &["unites"], &[], DELAI).await;
     let r = match s.code {
         Some(0) => verifier(&s.stdout),
         Some(c) => Err(format!("`unites` rend le code {c}{}", if s.stderr.is_empty() { String::new() } else { format!(" : {}", s.stderr) })),
@@ -88,9 +91,9 @@ pub async fn unites(bac: &str, l: &Lecteur) -> (Result<ReponseLecteur, String>, 
     (r, s.duree)
 }
 
-pub async fn lire(bac: &str, l: &Lecteur) -> Lecture {
+pub async fn lire(l: &Lecteur) -> Lecture {
     let mut etat = EtatLecteur { mode: l.mode.clone(), present: false, lu: false, message: None, unites: 0, duree_ms: 0 };
-    match present(bac, l).await {
+    match present(l).await {
         Ok(false) => {
             etat.lu = true;
             return Lecture { etat, moteurs: Vec::new(), unites: Vec::new() };
@@ -101,7 +104,7 @@ pub async fn lire(bac: &str, l: &Lecteur) -> Lecture {
         }
         Ok(true) => etat.present = true,
     }
-    let (reponse, duree) = unites(bac, l).await;
+    let (reponse, duree) = unites(l).await;
     etat.duree_ms = duree.as_millis() as u64;
     match reponse {
         Ok(r) => {

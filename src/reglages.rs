@@ -15,10 +15,6 @@ pub struct Reglages {
     pub socket: PathBuf,
     /// La bibliothèque des lecteurs. Par défaut : le dossier `lecteurs/` du dépôt d'où vient le binaire.
     pub lecteurs: Option<PathBuf>,
-    /// `exige` (défaut) : un lecteur ne tourne que si le système de fichiers peut lui être fermé en écriture.
-    /// `sans` : les lecteurs tournent sans bac à sable (à n'écrire qu'en connaissance de cause).
-    #[serde(default = "exige")]
-    pub bac_a_sable: String,
     /// Les groupes de processus du système, à ne pas prendre pour des apps (`ssh.socket`, `tailscaled.service`…).
     #[serde(default)]
     pub systeme: Vec<String>,
@@ -48,10 +44,6 @@ pub struct Portier {
     pub middleware: String,
 }
 
-fn exige() -> String {
-    "exige".into()
-}
-
 fn middleware_portier() -> String {
     "portier@*".into()
 }
@@ -60,9 +52,6 @@ impl Reglages {
     pub fn lire(fichier: &Path) -> Result<Reglages, String> {
         let texte = std::fs::read_to_string(fichier).map_err(|e| format!("{} : {e}", fichier.display()))?;
         let r: Reglages = toml::from_str(&texte).map_err(|e| format!("{} : {e}", fichier.display()))?;
-        if !["exige", "sans"].contains(&r.bac_a_sable.as_str()) {
-            return Err(format!("{} : bac_a_sable vaut « exige » ou « sans »", fichier.display()));
-        }
         if let Some(mauvaise) = r.racines.iter().find(|p| !p.is_absolute()) {
             return Err(format!("{} : la racine {} doit être un chemin absolu", fichier.display(), mauvaise.display()));
         }

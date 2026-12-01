@@ -72,56 +72,24 @@ d'une racine de production, ce qui est servi par Traefik et ce qui tient un port
 
 ## Ce qu'un lecteur doit respecter
 
-1. **Il ne fait que lire.** Aucune écriture, aucun démarrage, aucun arrêt, aucun ordre donné au mode de
-   lancement. C'est la règle que le bac à sable ne garantit pas entièrement : voir « Ce que le bac à sable
-   ne ferme pas ».
-2. **Il tourne sans privilège et sans réseau.** lookout le lance dans un bac à sable : aucun nouveau privilège
-   (`sudo` ne marche plus), rien ne s'écrit hors d'un dossier temporaire à lui (`$TMPDIR`) et de `/dev/null`,
-   et aucun socket IPv4 ou IPv6 ne se crée (ni TCP, ni UDP, même vers la machine elle-même). **Les sockets
-   Unix restent ouverts** : c'est par eux, et par des commandes locales, qu'un lecteur parle à la machine.
-3. **Si lire demande un droit dangereux, il passe par un relais qui ne laisse passer que les lectures utiles.**
-   Le socket de Docker donne tous les droits, et même la lecture détaillée d'un conteneur rend ses secrets : un
-   lecteur Docker lit à travers un relais du socket limité à la liste des conteneurs et des réseaux. Le relais
-   fait partie de « ce qu'il faut pour lire », écrit dans le LISEZMOI.
-4. **Il ne devine jamais.** Ce qu'il ne sait pas vaut `null`.
-5. **« Rien ne tourne » et « je n'ai pas pu lire » sont deux réponses différentes.** La première : une liste
+1. **Il ne fait que lire.** lookout le lance à chaque fois qu'on regarde ce qui tourne : regarder ne doit rien
+   changer à la machine. Aucun démarrage, aucun arrêt, aucun ordre donné au mode de lancement, aucune écriture
+   en dehors d'un cache à lui s'il en a vraiment besoin.
+2. **Il ne devine jamais.** Ce qu'il ne sait pas vaut `null`.
+3. **« Rien ne tourne » et « je n'ai pas pu lire » sont deux réponses différentes.** La première : une liste
    vide et le code 0. La seconde : le code 2 et un message sur la sortie d'erreur. lookout affiche alors
    « illisible », pas « arrêté ».
-6. **Il répond en moins de 5 secondes.**
+4. **Il répond en moins de 5 secondes.** Passé ce délai, lookout l'arrête avec tout ce qu'il a lancé.
 
-### Ce que le bac à sable ne ferme pas
+Pour lire, un lecteur est libre : il tourne avec les droits du compte de lookout, sans enfermement. Il peut
+interroger le mode de lancement par son socket ou son API, lire `/proc`, lancer les commandes de la machine,
+se servir de `sudo` si le compte de lookout l'a. Son LISEZMOI dit ce dont il a besoin.
 
-**Le canal par lequel un lecteur lit est souvent aussi un canal de commande, et le bac à sable ne sait pas
-distinguer les deux.** Vérifié : un programme enfermé qui peut parler au gestionnaire de services du compte
-(`systemctl --user`, donc `systemd-run --user`) peut lui faire lancer n'importe quelle commande, hors du bac.
-De même, le socket de Docker ou celui d'Incus, si le compte de lookout peut les ouvrir, donnent tous les
-droits.
-
-Deux conséquences :
-
-- Pour Docker, Incus et les modes du même genre : le compte de lookout **ne doit pas** pouvoir ouvrir leur
-  socket (pas dans le groupe `docker`, ni `incus-admin`), et le lecteur passe par un relais limité aux
-  lectures (règle 3).
-- Pour systemd, il n'y a pas de relais aujourd'hui : le lecteur `systemd` lit par `systemctl show`, et ce qui
-  garantit qu'il ne fait que cela, c'est sa relecture, pas le noyau.
-
-Le bac à sable protège donc d'un lecteur maladroit (il ne peut ni écrire, ni prendre de privilège, ni joindre
-le réseau), pas d'un lecteur malveillant. **Un lecteur est du code à qui l'on fait confiance** : il n'entre
-dans la bibliothèque que par le dépôt, et n'arrive sur une machine qu'avec une mise à jour voulue de lookout.
-
-### Les deux moyens
-
-Le bac à sable a deux moyens de fermer les fichiers, selon la machine : Landlock, ou bubblewrap quand le noyau
-n'a pas Landlock (celui de Raspberry Pi OS, par exemple). Un lecteur doit marcher avec les deux ; la trousse
-dit lequel a servi, et `LOOKOUT_BAC_MOYEN=landlock` ou `bwrap` force l'un ou l'autre pour l'essayer.
-
-Ce que le bac à sable ferme aussi, et qui surprend : avec Landlock, un lecteur ne peut pas lire
-`/proc/<pid>/cwd`, `/proc/<pid>/exe` ni `/proc/<pid>/environ` des autres processus (le noyau l'interdit à un
-processus enfermé). Ne compte donc pas dessus : interroge le mode de lancement (`systemctl show`, l'API de
-Docker), pas les processus.
-
-Le bac à sable empêche d'agir ; ce n'est pas une frontière de confidentialité complète. Un lecteur lit les
-fichiers que le compte de lookout peut lire.
+**Un lecteur est donc du code à qui l'on fait confiance.** Il n'entre dans la bibliothèque que par le dépôt, et
+n'arrive sur une machine qu'avec une mise à jour voulue de lookout. Ce choix est celui du propriétaire de
+lookout (décembre 2026) : les lecteurs ne viennent que de ses propres sessions, qui ont déjà tous les droits
+sur ses machines, et un enfermement les limitait sans rien protéger. Le jour où la bibliothèque accepterait un
+lecteur venu d'ailleurs, il serait relu de près avant d'entrer.
 
 ## Le script `essai`
 
@@ -131,7 +99,7 @@ essai demarrer <dossier> <port>    lance, dans ce mode, une unité dont le code 
 essai arreter  <dossier> <port>    l'arrête et ne laisse rien derrière
 ```
 
-Il sert aux tests du contrat. Lui n'est pas dans le bac à sable : il agit.
+Il sert aux tests du contrat. Lui agit : il lance et arrête, mais seulement son unité d'essai.
 
 ## Les tests du contrat
 
@@ -139,8 +107,8 @@ Il sert aux tests du contrat. Lui n'est pas dans le bac à sable : il agit.
 lookout verifier lecteurs/<mode>
 ```
 
-La trousse est la même pour tous les lecteurs. Elle lance l'unité d'essai, interroge le lecteur **dans les
-conditions où lookout le lance**, et vérifie :
+La trousse est la même pour tous les lecteurs. Elle lance l'unité d'essai, interroge le lecteur comme lookout
+le fait, et vérifie :
 
 - `present` répond par le code 0 ou 1 ; un appel inconnu rend le code 2 et un message ;
 - `unites` rend une réponse qui tient le contrat, dans le délai ;

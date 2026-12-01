@@ -8,7 +8,6 @@
 //! Les réglages de la machine : `--reglages <fichier>`, sinon `LOOKOUT_REGLAGES`, sinon
 //! `~/.config/lookout/lookout.toml`, sinon `/etc/lookout/lookout.toml`.
 
-mod bac;
 mod clones;
 mod http;
 mod lecteurs;
@@ -26,11 +25,11 @@ use modele::{Acces, Etat, Rapport};
 use reglages::Reglages;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage : lookout [--json] | serve | lecteurs | verifier <dossier d'un lecteur> [--sans-bac] | version
+const USAGE: &str = "usage : lookout [--json] | serve | lecteurs | verifier <dossier d'un lecteur> | version
         (réglages : --reglages <fichier>, ou LOOKOUT_REGLAGES)";
 
 fn afficher(r: &Rapport) {
-    println!("{} — lu le {} (bac à sable des lecteurs : {})", r.machine, r.lu_le, r.bac_a_sable);
+    println!("{} — lu le {}", r.machine, r.lu_le);
     for a in &r.apps {
         let version = a.clones.first().map(|c| format!("{}{}", c.commit, c.retard.filter(|n| *n > 0).map(|n| format!(", {n} commit(s) de retard")).unwrap_or_default())).unwrap_or_else(|| "pas de clone".into());
         println!("\n{}  ({version})", a.nom);
@@ -106,7 +105,7 @@ async fn principal(mut arguments: Vec<String>) -> Result<i32, String> {
             let bibliotheque = r.dossier_lecteurs();
             println!("Bibliothèque : {}", bibliotheque.display());
             for l in lecteurs::trouver(&bibliotheque) {
-                let lu = lecteurs::lire(&r.bac_a_sable, &l).await;
+                let lu = lecteurs::lire(&l).await;
                 let etat = match (lu.etat.present, lu.etat.lu) {
                     (false, true) => "absent de cette machine".to_string(),
                     (true, true) => format!("{} unité(s), en {} ms", lu.etat.unites, lu.etat.duree_ms),
@@ -116,10 +115,9 @@ async fn principal(mut arguments: Vec<String>) -> Result<i32, String> {
             }
             Ok(0)
         }
-        ["verifier", dossier] | ["verifier", dossier, "--sans-bac"] => {
-            let bac = if arguments.len() == 3 { "sans" } else { "exige" };
-            let b = trousse::verifier(std::path::Path::new(dossier), bac).await?;
-            println!("Lecteur « {} » (bac à sable : {})", b.mode, if bac == "sans" { "sans".to_string() } else { format!("{}, par {}", b.niveau.nom(), b.moyen.nom()) });
+        ["verifier", dossier] => {
+            let b = trousse::verifier(std::path::Path::new(dossier)).await?;
+            println!("Lecteur « {} »", b.mode);
             if !b.present {
                 println!("  Ce mode de lancement n'existe pas sur cette machine : rien n'a pu être vérifié.");
                 return Ok(3);
@@ -140,10 +138,6 @@ async fn principal(mut arguments: Vec<String>) -> Result<i32, String> {
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    // Le bac à sable se ferme dans un processus encore seul, avant tout fil d'exécution.
-    if arguments.first().map(String::as_str) == Some("bac") {
-        std::process::exit(bac::principal(&arguments[1..]));
-    }
     let code = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio").block_on(principal(arguments)).unwrap_or_else(|e| {
         eprintln!("lookout : {e}");
         2

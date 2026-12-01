@@ -1,4 +1,4 @@
-//! Lancer une commande dans le bac à sable, avec un délai ; les adresses `ip:port` ; les dates.
+//! Lancer une commande avec un délai ; les adresses `ip:port` ; les dates.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -22,21 +22,13 @@ impl Sortie {
 /// Ce qu'une commande peut écrire sur sa sortie avant d'être coupée.
 const TAILLE_MAX: u64 = 8 * 1024 * 1024;
 
-/// Lance une commande dans le bac à sable. `bac` vaut `exige` ou `sans` (réglage de la machine).
-pub async fn lancer(bac: &str, commande: &Path, arguments: &[&str], env: &[(&str, &str)], delai: Duration) -> Sortie {
+/// Lance une commande, sans rien lui fournir sur son entrée, et l'arrête passé le délai.
+pub async fn lancer(commande: &Path, arguments: &[&str], env: &[(&str, &str)], delai: Duration) -> Sortie {
     let debut = std::time::Instant::now();
     let echec = |message: String| Sortie { code: None, stdout: String::new(), stderr: message, duree: debut.elapsed() };
-    let temporaire = match tempfile::Builder::new().prefix("lookout-").tempdir() {
-        Ok(t) => t,
-        Err(e) => return echec(format!("dossier temporaire : {e}")),
-    };
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(e) => return echec(format!("lookout introuvable : {e}")),
-    };
-    let mut c = tokio::process::Command::new(exe);
-    c.arg("bac").arg(temporaire.path()).arg("--").arg(commande).args(arguments);
-    c.env("LOOKOUT_BAC", bac).env("TMPDIR", temporaire.path()).env("LC_ALL", "C").env("GIT_OPTIONAL_LOCKS", "0");
+    let mut c = tokio::process::Command::new(commande);
+    // `git status` rafraîchit l'index s'il le peut : lookout ne fait que lire, on le lui interdit.
+    c.args(arguments).env("LC_ALL", "C").env("GIT_OPTIONAL_LOCKS", "0");
     for (nom, valeur) in env {
         c.env(nom, valeur);
     }

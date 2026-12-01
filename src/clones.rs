@@ -46,13 +46,13 @@ fn date_du_fichier(f: &Path) -> Option<String> {
     std::fs::metadata(f).and_then(|m| m.modified()).ok().map(outils::date_de)
 }
 
-pub async fn lire(bac: &str, dossier: &Path) -> Option<Clone> {
+pub async fn lire(dossier: &Path) -> Option<Clone> {
     let d = dossier.to_str()?;
     let git = |arguments: Vec<&'static str>| {
         let mut tout = vec!["-C", d];
         tout.extend(arguments);
         async move {
-            let s = outils::lancer(bac, Path::new("git"), &tout, &[], Duration::from_secs(5)).await;
+            let s = outils::lancer(Path::new("git"), &tout, &[], Duration::from_secs(5)).await;
             s.ok().then(|| s.stdout.trim().to_string())
         }
     };

@@ -39,8 +39,8 @@ pub fn analyser(sortie: &str) -> Vec<Ecoute> {
     ecoutes
 }
 
-pub async fn lire(bac: &str) -> Result<Vec<Ecoute>, String> {
-    let s = outils::lancer(bac, Path::new("ss"), &["-ltnH", "--cgroup"], &[], Duration::from_secs(5)).await;
+pub async fn lire() -> Result<Vec<Ecoute>, String> {
+    let s = outils::lancer(Path::new("ss"), &["-ltnH", "--cgroup"], &[], Duration::from_secs(5)).await;
     if !s.ok() {
         return Err(format!("ss : {}", if s.stderr.is_empty() { "échec".to_string() } else { s.stderr }));
     }

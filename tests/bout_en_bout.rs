@@ -1,4 +1,4 @@
-//! Le binaire, de bout en bout : la trousse refuse un mauvais lecteur, le bac à sable ferme vraiment, et le
+//! Le binaire, de bout en bout : la trousse refuse un mauvais lecteur, un lecteur trop lent est arrêté, et le
 //! rapport recoupe un faux Traefik, un faux portier, un vrai dépôt git et un vrai processus.
 
 use serde_json::Value;
@@ -12,22 +12,9 @@ fn faux() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/faux")
 }
 
-/// Ce que cette machine sait fermer (`complet`, `partiel` ou `sans`), avec le moyen donné ou celui qu'elle choisit.
-fn niveau_par(moyen: &str) -> String {
-    let s = Command::new(LOOKOUT).args(["bac", "--niveau"]).env("LOOKOUT_BAC_MOYEN", moyen).output().unwrap();
-    String::from_utf8_lossy(&s.stdout).split_whitespace().next().unwrap_or("sans").to_string()
-}
-
-fn niveau() -> String {
-    niveau_par("")
-}
-
 fn trousse(defaut: &str) -> (i32, String) {
     let mut c = Command::new(LOOKOUT);
     c.arg("verifier").arg(faux()).env("FAUX_LECTEUR", defaut);
-    if niveau() == "sans" {
-        c.arg("--sans-bac");
-    }
     let s = c.output().unwrap();
     (s.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&s.stdout), String::from_utf8_lossy(&s.stderr)))
 }
@@ -35,14 +22,8 @@ fn trousse(defaut: &str) -> (i32, String) {
 #[test]
 fn la_trousse_accepte_un_bon_lecteur() {
     let (code, texte) = trousse("");
-    if niveau() == "sans" {
-        // Sans bac à sable, la trousse ne peut pas prouver que le lecteur ne peut pas agir : elle ne valide pas.
-        assert_eq!(code, 1, "{texte}");
-        assert!(texte.contains("bac à sable absent"), "{texte}");
-    } else {
-        assert_eq!(code, 0, "{texte}");
-        assert!(texte.contains("Le lecteur tient le contrat."), "{texte}");
-    }
+    assert_eq!(code, 0, "{texte}");
+    assert!(texte.contains("Le lecteur tient le contrat."), "{texte}");
 }
 
 #[test]
@@ -74,68 +55,23 @@ fn la_trousse_refuse_une_ecoute_ouverte_rendue_comme_declaree() {
     assert!(texte.contains("n'est rendu que comme « declaree »"), "{texte}");
 }
 
-#[test]
-fn la_trousse_refuse_un_lecteur_qui_a_besoin_d_ecrire() {
-    if niveau() == "sans" {
-        return;
-    }
-    let (code, texte) = trousse("ecrit");
-    assert_eq!(code, 1, "{texte}");
-    assert!(texte.contains("cache :"), "{texte}");
-    assert!(!faux().join("cache").exists(), "le lecteur a pu écrire");
-}
-
-/// Les deux moyens de fermer les fichiers (Landlock, bubblewrap) tiennent les mêmes promesses.
-#[test]
-fn le_bac_a_sable_ferme() {
-    for moyen in ["landlock", "bwrap"] {
-        if niveau_par(moyen) == "sans" {
-            eprintln!("moyen « {moyen} » absent de cette machine : non vérifié");
-            continue;
-        }
-        let bac = |t: &Path, commande: &[&str]| Command::new(LOOKOUT).arg("bac").arg(t).arg("--").args(commande).env("LOOKOUT_BAC_MOYEN", moyen).env("TMPDIR", t).output().unwrap();
-        let t = tempfile::tempdir().unwrap();
-        let dehors = tempfile::tempdir().unwrap();
-        let cible = dehors.path().join("ecrit");
-        let script = format!("touch {} 2>/dev/null; echo ecriture=$?; touch \"$TMPDIR/dedans\"; echo temporaire=$?; echo x > /dev/null; echo nul=$?", cible.display());
-        let texte = String::from_utf8_lossy(&bac(t.path(), &["sh", "-c", &script]).stdout).to_string();
-        assert!(texte.contains("ecriture=1"), "{moyen} : {texte}");
-        assert!(texte.contains("temporaire=0"), "{moyen} : {texte}");
-        assert!(texte.contains("nul=0"), "{moyen} : {texte}");
-        assert!(!cible.exists(), "{moyen}");
-        assert!(t.path().join("dedans").exists(), "{moyen}");
-        // Aucun nouveau privilège : le drapeau du noyau est posé pour la commande et ce qu'elle lance.
-        assert!(String::from_utf8_lossy(&bac(t.path(), &["grep", "NoNewPrivs", "/proc/self/status"]).stdout).contains('1'), "{moyen}");
-        // Le réseau : aucun socket IP ne se crée, même vers une écoute locale ouverte à l'instant ; un socket Unix, si.
-        let _ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let essai = "import socket\nfor nom, famille, genre in [('tcp', socket.AF_INET, socket.SOCK_STREAM), ('udp', socket.AF_INET, socket.SOCK_DGRAM), ('tcp6', socket.AF_INET6, socket.SOCK_STREAM), ('unix', socket.AF_UNIX, socket.SOCK_STREAM)]:\n    try:\n        socket.socket(famille, genre); print(nom, 'ouvert')\n    except OSError:\n        print(nom, 'ferme')";
-        let texte = String::from_utf8_lossy(&bac(t.path(), &["python3", "-c", essai]).stdout).to_string();
-        assert_eq!(texte.lines().collect::<Vec<_>>(), ["tcp ferme", "udp ferme", "tcp6 ferme", "unix ouvert"], "{moyen}");
-    }
-}
-
-/// Passé le délai, la commande est arrêtée avec tout ce qu'elle a lancé, quel que soit le moyen.
+/// Passé le délai, le lecteur est arrêté avec tout ce qu'il a lancé.
 #[test]
 fn un_lecteur_trop_lent_ne_reste_pas_en_vie() {
-    for moyen in ["landlock", "bwrap"] {
-        if niveau_par(moyen) == "sans" {
-            continue;
-        }
-        // Une marque dans l'environnement, pour reconnaître les processus de cet essai-ci (d'autres tests
-        // lancent le même lecteur lent au même moment).
-        let marque = format!("LOOKOUT_ESSAI_MARQUE={}-{moyen}", std::process::id());
-        let (nom, valeur) = marque.split_once('=').unwrap();
-        let s = Command::new(LOOKOUT).arg("verifier").arg(faux()).env("FAUX_LECTEUR", "lent").env("LOOKOUT_BAC_MOYEN", moyen).env(nom, valeur).output().unwrap();
-        assert_eq!(s.status.code(), Some(1), "{moyen}");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let restes: Vec<String> = std::fs::read_dir("/proc")
-            .unwrap()
-            .flatten()
-            .filter(|e| std::fs::read(e.path().join("environ")).is_ok_and(|env| env.split(|o| *o == 0).any(|v| v == marque.as_bytes())))
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        assert!(restes.is_empty(), "{moyen} : des processus du lecteur tournent encore ({restes:?})");
-    }
+    // Une marque dans l'environnement, pour reconnaître les processus de cet essai-ci (d'autres tests lancent
+    // le même lecteur lent au même moment).
+    let marque = format!("LOOKOUT_ESSAI_MARQUE={}", std::process::id());
+    let (nom, valeur) = marque.split_once('=').unwrap();
+    let s = Command::new(LOOKOUT).arg("verifier").arg(faux()).env("FAUX_LECTEUR", "lent").env(nom, valeur).output().unwrap();
+    assert_eq!(s.status.code(), Some(1));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let restes: Vec<String> = std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter(|e| std::fs::read(e.path().join("environ")).is_ok_and(|env| env.split(|o| *o == 0).any(|v| v == marque.as_bytes())))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(restes.is_empty(), "des processus du lecteur tournent encore ({restes:?})");
 }
 
 // --- Le rapport --------------------------------------------------------------------------------
@@ -273,11 +209,10 @@ fn monde() -> Monde {
 
     let socket = base.join("lookout.sock");
     let reglages = base.join("lookout.toml");
-    let bac = if niveau() == "sans" { "sans" } else { "exige" };
     std::fs::write(
         &reglages,
         format!(
-            "machine = \"essai\"\nracines = [\"{}\"]\nsocket = \"{}\"\nlecteurs = \"{}\"\nbac_a_sable = \"{bac}\"\n[traefik]\napi = \"http://{adresse_traefik}\"\n[points_entree]\ntailnet = \"tailnet\"\ntunnel = \"public\"\n[portier]\nsocket = \"{}\"\n",
+            "machine = \"essai\"\nracines = [\"{}\"]\nsocket = \"{}\"\nlecteurs = \"{}\"\n[traefik]\napi = \"http://{adresse_traefik}\"\n[points_entree]\ntailnet = \"tailnet\"\ntunnel = \"public\"\n[portier]\nsocket = \"{}\"\n",
             racine.display(),
             socket.display(),
             faux().parent().unwrap().display(),

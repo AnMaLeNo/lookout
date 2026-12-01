@@ -4,7 +4,6 @@
 //! répond pas) : il est toujours anormal. Un **fait** ne se qualifie qu'avec l'intention (un dossier sans rien
 //! qui tourne peut être un projet arrêté exprès) : lookout le donne sans le juger.
 
-use crate::bac::{self, Niveau};
 use crate::modele::*;
 use crate::reglages::{Reglages, motif};
 use crate::{clones, lecteurs, outils, portier, ports, traefik};
@@ -57,8 +56,7 @@ fn dossiers_des_racines(racines: &[PathBuf]) -> (Vec<(String, PathBuf)>, Vec<Str
     (dossiers, illisibles)
 }
 
-pub async fn lire(r: &Reglages, niveau: Niveau) -> Lu {
-    let bac = r.bac_a_sable.as_str();
+pub async fn lire(r: &Reglages) -> Lu {
     let routes = async {
         match &r.traefik {
             Some(t) => traefik::lire(t).await,
@@ -66,29 +64,25 @@ pub async fn lire(r: &Reglages, niveau: Niveau) -> Lu {
         }
     };
     let lectures = async {
-        if niveau == Niveau::Sans && bac != "sans" {
-            return Vec::new();
-        }
         let tous = lecteurs::trouver(&r.dossier_lecteurs());
         let mut taches = tokio::task::JoinSet::new();
         for l in tous {
-            let bac = bac.to_string();
-            taches.spawn(async move { lecteurs::lire(&bac, &l).await });
+            taches.spawn(async move { lecteurs::lire(&l).await });
         }
         let mut lectures = taches.join_all().await;
         lectures.sort_by(|a, b| a.etat.mode.cmp(&b.etat.mode));
         lectures
     };
-    let (routes, ecoutes, lectures) = tokio::join!(routes, ports::lire(bac), lectures);
+    let (routes, ecoutes, lectures) = tokio::join!(routes, ports::lire(), lectures);
     let (dossiers, racines_illisibles) = dossiers_des_racines(&r.racines);
 
     let mut taches = tokio::task::JoinSet::new();
     for (_, dossier) in &dossiers {
-        let (dossier, bac) = (dossier.clone(), bac.to_string());
+        let dossier = dossier.clone();
         taches.spawn(async move {
             let mut lus = Vec::new();
             for d in clones::trouver(&dossier) {
-                if let Some(c) = clones::lire(&bac, &d).await {
+                if let Some(c) = clones::lire(&d).await {
                     lus.push(c);
                 }
             }
@@ -115,7 +109,7 @@ pub async fn lire(r: &Reglages, niveau: Niveau) -> Lu {
 }
 
 /// Recoupe ce qui a été lu. Aucune lecture ici : c'est la partie que les tests exercent.
-pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
+pub fn recouper(r: &Reglages, lu: Lu) -> Rapport {
     let mut ecarts: Vec<Constat> = Vec::new();
     let systeme = |feuille: Option<&str>| feuille.is_some_and(|f| r.systeme.iter().any(|m| motif(m, f)));
 
@@ -149,9 +143,6 @@ pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
     };
     for x in &lu.racines_illisibles {
         ecarts.push(Constat::new("racine-illisible", format!("Racine de production illisible : {x}")));
-    }
-    if niveau == Niveau::Sans && r.bac_a_sable != "sans" {
-        ecarts.push(Constat::new("sans-bac-a-sable", "Cette machine ne sait pas fermer le système de fichiers (ni Landlock ni bubblewrap) : aucun lecteur n'a été lancé."));
     }
     let mut etats_lecteurs = Vec::new();
     let (mut unites, mut moteurs): (Vec<Unite>, Vec<(String, String)>) = (Vec::new(), Vec::new());
@@ -363,7 +354,6 @@ pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
         machine: r.machine.clone(),
         lu_le: outils::maintenant(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        bac_a_sable: if r.bac_a_sable == "sans" { "sans".to_string() } else { niveau.nom().to_string() },
         apps,
         routes_orphelines: orphelines,
         hors_racine,
@@ -375,9 +365,8 @@ pub fn recouper(r: &Reglages, niveau: Niveau, lu: Lu) -> Rapport {
 }
 
 pub async fn observer(r: &Reglages) -> Rapport {
-    let (niveau, _) = tokio::task::spawn_blocking(bac::niveau).await.unwrap_or((Niveau::Sans, bac::Moyen::Aucun));
-    let lu = lire(r, niveau).await;
-    recouper(r, niveau, lu)
+    let lu = lire(r).await;
+    recouper(r, lu)
 }
 
 #[cfg(test)]
@@ -465,7 +454,7 @@ mod tests {
         );
         l.clones.insert(PathBuf::from("/prod/offer42"), vec![clone("/prod/offer42/repo", "09155eb", "2026-11-29T21:00:00+01:00")]);
         l.portier = Some(Ok(HashMap::from([("offer.exemple.test".to_string(), hote_portier(true, true, false))])));
-        let r = recouper(&reglages(true), Niveau::Complet, l);
+        let r = recouper(&reglages(true), l);
         assert_eq!(r.apps.len(), 1);
         let a = &r.apps[0];
         assert_eq!(a.unites.len(), 1);
@@ -487,30 +476,30 @@ mod tests {
         // portier dit « protégée », mais le middleware n'est pas sur la route.
         let mut l = lu(unites.clone(), vec![route("a", "a.exemple.test", "tunnel", "127.0.0.1:3000", &[])], ecoutes.clone(), &["a"]);
         l.portier = Some(Ok(HashMap::from([("a.exemple.test".to_string(), hote_portier(true, true, false))])));
-        let r = recouper(&reglages(true), Niveau::Complet, l);
+        let r = recouper(&reglages(true), l);
         assert_eq!(r.apps[0].adresses[0].acces, Acces::SansPortier);
         assert_eq!(r.apps[0].adresses[0].exposition, ["public"]);
         assert_eq!(genres(&r.apps[0].ecarts), ["servie-sans-portier"]);
         // Le portail fait sa propre connexion : il n'est pas un écart.
         let mut l = lu(unites.clone(), vec![route("a", "auth.exemple.test", "tunnel", "127.0.0.1:3000", &[])], ecoutes.clone(), &["a"]);
         l.portier = Some(Ok(HashMap::from([("auth.exemple.test".to_string(), hote_portier(true, false, true))])));
-        assert!(recouper(&reglages(true), Niveau::Complet, l).apps[0].ecarts.is_empty());
+        assert!(recouper(&reglages(true), l).apps[0].ecarts.is_empty());
         // Sur la route, ouverte à tous : c'est « ouverte », sans écart.
         let mut l = lu(unites.clone(), vec![route("a", "a.exemple.test", "tunnel", "127.0.0.1:3000", &["portier@file"])], ecoutes.clone(), &["a"]);
         l.portier = Some(Ok(HashMap::from([("a.exemple.test".to_string(), hote_portier(false, false, false))])));
-        let r = recouper(&reglages(true), Niveau::Complet, l);
+        let r = recouper(&reglages(true), l);
         assert_eq!(r.apps[0].adresses[0].acces, Acces::Ouverte);
         assert_eq!(r.apps[0].adresses[0].portier.as_ref().unwrap().connue, Some(false));
         assert!(r.apps[0].ecarts.is_empty());
         // portier illisible : l'accès est « inconnu », jamais supposé.
         let mut l = lu(unites.clone(), vec![route("a", "a.exemple.test", "tunnel", "127.0.0.1:3000", &["portier@file"])], ecoutes.clone(), &["a"]);
         l.portier = Some(Err("socket fermé".into()));
-        let r = recouper(&reglages(true), Niveau::Complet, l);
+        let r = recouper(&reglages(true), l);
         assert_eq!(r.apps[0].adresses[0].acces, Acces::Inconnu);
         assert_eq!(genres(&r.ecarts), ["portier-illisible"]);
         // Sans portier sur la machine : pas d'écart, pas de bloc portier.
         let l = lu(unites, vec![route("a", "a.exemple.test", "tunnel", "127.0.0.1:3000", &[])], ecoutes, &["a"]);
-        let r = recouper(&reglages(false), Niveau::Complet, l);
+        let r = recouper(&reglages(false), l);
         assert!(r.apps[0].ecarts.is_empty() && r.apps[0].adresses[0].portier.is_none());
     }
 
@@ -519,12 +508,12 @@ mod tests {
         let unites = vec![unite("a.service", Etat::EnMarche, &["127.0.0.1:3000"], &["/prod/a/repo"])];
         let mut muette = lu(unites.clone(), vec![route("a", "a.exemple.test", "tailnet", "127.0.0.1:3000", &[])], vec![], &["a"]);
         muette.repondent.clear();
-        let r = recouper(&reglages(false), Niveau::Complet, muette);
+        let r = recouper(&reglages(false), muette);
         assert_eq!(genres(&r.apps[0].ecarts), ["cible-muette"]);
         assert!(!r.apps[0].adresses[0].repond);
 
         // Une route vers une cible que personne ne tient.
-        let r = recouper(&reglages(false), Niveau::Complet, lu(unites.clone(), vec![route("x", "x.exemple.test", "tailnet", "127.0.0.1:9999", &[])], vec![], &["a"]));
+        let r = recouper(&reglages(false), lu(unites.clone(), vec![route("x", "x.exemple.test", "tailnet", "127.0.0.1:9999", &[])], vec![], &["a"]));
         assert_eq!(r.routes_orphelines.len(), 1);
         assert_eq!(genres(&r.ecarts), ["route-sans-unite"]);
         assert!(r.apps[0].adresses.is_empty());
@@ -534,7 +523,7 @@ mod tests {
         cassee.actif = false;
         cassee.erreurs = vec!["the service \"a@file\" does not exist".into()];
         cassee.cibles.clear();
-        let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![cassee], vec![], &["a"]));
+        let r = recouper(&reglages(false), lu(unites, vec![cassee], vec![], &["a"]));
         assert_eq!(genres(&r.ecarts), ["route-en-erreur"]);
     }
 
@@ -552,7 +541,7 @@ mod tests {
             ecoute("0.0.0.0", 5555, "/user@1001.service/app.slice/mystere.service"),
             ecoute("127.0.0.1", 6000, "/session-6.scope"),
         ];
-        let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![], ecoutes, &["aw"]));
+        let r = recouper(&reglages(false), lu(unites, vec![], ecoutes, &["aw"]));
         // Une unité d'une app qui tient un port hors boucle locale : une adresse directe.
         assert_eq!(r.apps[0].directes.len(), 1);
         assert_eq!(r.apps[0].directes[0].adresse, "100.64.0.1:8765");
@@ -570,12 +559,12 @@ mod tests {
     fn un_port_ouvert_reste_une_adresse_directe_meme_servi_par_traefik() {
         // Traefik vise l'adresse Tailscale du service : on le joint aussi sans passer par Traefik, donc sans portier.
         let unites = vec![unite("front.service", Etat::EnMarche, &["100.64.0.1:8765"], &["/prod/aw/bin/aw"])];
-        let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![route("aw", "agent.exemple.test", "tunnel", "100.64.0.1:8765", &[])], vec![ecoute("100.64.0.1", 8765, "/front.service")], &["aw"]));
+        let r = recouper(&reglages(false), lu(unites, vec![route("aw", "agent.exemple.test", "tunnel", "100.64.0.1:8765", &[])], vec![ecoute("100.64.0.1", 8765, "/front.service")], &["aw"]));
         assert_eq!(r.apps[0].directes.len(), 1);
         assert_eq!(r.apps[0].adresses.len(), 1);
         // Une cible sur la boucle locale ne se joint que par Traefik : pas d'adresse directe.
         let unites = vec![unite("a.service", Etat::EnMarche, &["127.0.0.1:3000"], &["/prod/aw/x"])];
-        let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![route("a", "a.exemple.test", "tunnel", "127.0.0.1:3000", &[])], vec![ecoute("127.0.0.1", 3000, "/a.service")], &["aw"]));
+        let r = recouper(&reglages(false), lu(unites, vec![route("a", "a.exemple.test", "tunnel", "127.0.0.1:3000", &[])], vec![ecoute("127.0.0.1", 3000, "/a.service")], &["aw"]));
         assert!(r.apps[0].directes.is_empty());
     }
 
@@ -584,17 +573,17 @@ mod tests {
         // systemd ne connaît pas le commit : le clone a bougé après le démarrage.
         let mut l = lu(vec![unite("a.service", Etat::EnMarche, &[], &["/prod/a/repo/server"])], vec![], vec![], &["a"]);
         l.clones.insert(PathBuf::from("/prod/a"), vec![clone("/prod/a/repo", "d33ef55", "2026-11-29T23:04:49+01:00")]);
-        assert_eq!(genres(&recouper(&reglages(false), Niveau::Complet, l).apps[0].ecarts), ["clone-plus-recent"]);
+        assert_eq!(genres(&recouper(&reglages(false), l).apps[0].ecarts), ["clone-plus-recent"]);
         // Le mode connaît le commit qui tourne, et ce n'est pas celui du clone.
         let mut u = unite("web-1", Etat::EnMarche, &[], &["/prod/a/repo"]);
         u.lue.revision = Some("4f2a91c0aa".into());
         let mut l = lu(vec![u.clone()], vec![], vec![], &["a"]);
         l.clones.insert(PathBuf::from("/prod/a"), vec![clone("/prod/a/repo", "d33ef55", "2026-11-29T23:04:49+01:00")]);
-        assert_eq!(genres(&recouper(&reglages(false), Niveau::Complet, l).apps[0].ecarts), ["revision-differente"]);
+        assert_eq!(genres(&recouper(&reglages(false), l).apps[0].ecarts), ["revision-differente"]);
         // Même commit, en long d'un côté et en court de l'autre : rien.
         let mut l = lu(vec![u], vec![], vec![], &["a"]);
         l.clones.insert(PathBuf::from("/prod/a"), vec![clone("/prod/a/repo", "4f2a91c", "2026-11-29T23:04:49+01:00")]);
-        assert!(recouper(&reglages(false), Niveau::Complet, l).apps[0].ecarts.is_empty());
+        assert!(recouper(&reglages(false), l).apps[0].ecarts.is_empty());
     }
 
     #[test]
@@ -606,7 +595,7 @@ mod tests {
             // /prod/abc n'est pas sous /prod/a : pas de rattachement par simple préfixe de texte.
             unite("abc.service", Etat::EnMarche, &[], &["/prod/abc/x"]),
         ];
-        let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![], vec![], &["a", "b", "c"]));
+        let r = recouper(&reglages(false), lu(unites, vec![], vec![], &["a", "b", "c"]));
         let app = |nom: &str| r.apps.iter().find(|a| a.nom == nom).unwrap();
         assert_eq!(genres(&app("a").faits), ["rien-ne-tourne"]);
         assert!(app("a").unites.is_empty());
@@ -623,18 +612,17 @@ mod tests {
         l.ecoutes = Err("ss : introuvable".into());
         l.lectures = vec![Lecture { etat: EtatLecteur { mode: "docker".into(), present: true, lu: false, message: Some("réponse hors contrat".into()), unites: 0, duree_ms: 3 }, moteurs: vec![], unites: vec![] }];
         l.racines_illisibles = vec!["/prod2 : Permission denied".into()];
-        let r = recouper(&reglages(false), Niveau::Complet, l);
+        let r = recouper(&reglages(false), l);
         assert_eq!(genres(&r.ecarts), ["traefik-illisible", "ports-illisibles", "racine-illisible", "lecteur-illisible"]);
         assert_eq!(r.sources.traefik.etat, "illisible");
         assert_eq!(r.sources.portier.etat, "absent");
-        assert_eq!(genres(&recouper(&reglages(false), Niveau::Sans, lu(vec![], vec![], vec![], &[])).ecarts), ["sans-bac-a-sable"]);
     }
 
     #[test]
     fn un_port_tenu_par_le_moteur_d_un_mode() {
         let mut l = lu(vec![], vec![], vec![ecoute("0.0.0.0", 1883, "/system.slice/docker.service")], &[]);
         l.lectures[0].moteurs = vec!["docker.service".into(), "docker-*.scope".into()];
-        let r = recouper(&reglages(false), Niveau::Complet, l);
+        let r = recouper(&reglages(false), l);
         assert_eq!(r.ports[0].tenu_par.as_deref(), Some("docker.service (moteur du mode « systemd »)"));
     }
 }
