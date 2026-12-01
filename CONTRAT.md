@@ -65,7 +65,7 @@ absent ou un champ en trop met la réponse hors contrat.
 | `revision` | Le commit **qui tourne**, si le mode le sait (une étiquette d'image), sinon `null`. |
 | `version` | Une désignation libre quand le code ne vient pas d'un dossier (`eclipse-mosquitto:2.0.18`), sinon `null`. |
 | `detail` | Une phrase libre (la raison d'un échec), ou `null`. |
-| `moteurs` | Les unités de l'hôte qui servent de moteur à ce mode, par motifs (`*` vaut n'importe quoi). Un port publié par Docker est tenu, vu de l'hôte, par `docker.service` : c'est ce qui dit à lookout à quel mode il revient. Le plus sûr reste de rendre l'écoute dans l'unité concernée. Liste vide si le mode n'en a pas. |
+| `moteurs` | Les unités de l'hôte qui servent de moteur à ce mode, par motifs (`*` vaut n'importe quoi) : `docker.service`, `docker-*.scope`. Un port publié par Docker est tenu, vu de l'hôte, par `docker.service`, et le lecteur d'un autre mode (systemd) le rend donc lui aussi. lookout retire leurs écoutes aux unités des autres modes qui correspondent à un moteur déclaré : elles reviennent aux unités de ce mode-ci, qui doivent donc les rendre elles-mêmes. Liste vide si le mode n'en a pas. |
 
 Un lecteur rend **tout** ce que son mode fait tourner, sans trier : c'est lookout qui retient ce qui vient
 d'une racine de production, ce qui est servi par Traefik et ce qui tient un port ouvert.

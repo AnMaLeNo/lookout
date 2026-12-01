@@ -197,7 +197,7 @@ Un lecteur publié arrive sur une machine quand on y met lookout à jour, jamais
 ## Développer
 
 ```bash
-cargo test                                   # 30 tests : le recoupement, le contrat, le binaire de bout en bout
+cargo test                                   # 31 tests : le recoupement, le contrat, le binaire de bout en bout
 cargo run -- verifier lecteurs/systemd       # la trousse, sur un vrai lecteur
 ```
 

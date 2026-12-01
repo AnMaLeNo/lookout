@@ -164,6 +164,17 @@ pub fn recouper(r: &Reglages, lu: Lu) -> Rapport {
         etats_lecteurs.push(l.etat);
     }
 
+    // --- Les moteurs ---
+    // Un port publié par Docker est tenu, vu de l'hôte, par `docker.service` : le lecteur systemd le rend donc
+    // lui aussi. Une unité qui est le moteur d'un autre mode ne réclame aucune écoute : elles reviennent aux
+    // unités de ce mode (ou sortent en port non réclamé, avec le nom du moteur, si ce mode ne les rend pas).
+    for u in unites.iter_mut() {
+        let nom = u.lue.id.rsplit(':').next().unwrap_or(&u.lue.id).to_string();
+        if moteurs.iter().any(|(mode, m)| *mode != u.mode && (motif(m, &u.lue.id) || motif(m, &nom))) {
+            u.lue.ecoutes.clear();
+        }
+    }
+
     // --- Les apps : un sous-dossier direct d'une racine ---
     let mut dossiers_de: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     for (nom, dossier) in &lu.dossiers {
@@ -690,6 +701,41 @@ mod tests {
         assert_eq!(genres(&r.ecarts), ["traefik-illisible", "ports-illisibles", "racine-illisible", "lecteur-illisible"]);
         assert_eq!(r.sources.traefik.etat, "illisible");
         assert_eq!(r.sources.portier.etat, "absent");
+    }
+
+    /// Le cas du Pi : `docker-proxy` vit dans le groupe de `docker.service`, donc le lecteur systemd rend les
+    /// ports publiés par Docker, que le lecteur docker rend aussi pour le bon conteneur.
+    #[test]
+    fn les_ecoutes_d_un_moteur_reviennent_aux_unites_de_son_mode() {
+        let moteur = unite("system:docker.service", Etat::EnMarche, &["100.64.0.1:443", "127.0.0.1:8099", "0.0.0.0:1883"], &["/usr/bin/dockerd"]);
+        let mut traefik_c = unite("traefik", Etat::EnMarche, &["100.64.0.1:443", "127.0.0.1:8099"], &["/prod/traefik"]);
+        traefik_c.mode = "docker".into();
+        let mut mqtt = unite("mqtt", Etat::EnMarche, &["0.0.0.0:1883"], &["/prod/mqtt"]);
+        mqtt.mode = "docker".into();
+        let mut tableau = route("dashboard", "traefik.exemple.test", "tailnet", "0.0.0.0:443", &[]);
+        tableau.interne = true;
+        let lecture = |mode: &str, moteurs: &[&str], unites: Vec<Unite>| Lecture {
+            etat: EtatLecteur { mode: mode.into(), present: true, lu: true, message: None, unites: unites.len(), duree_ms: 1 },
+            moteurs: moteurs.iter().map(|m| m.to_string()).collect(),
+            unites,
+        };
+        // Dans les deux ordres de lecture : le résultat ne dépend pas du lecteur qui passe en premier.
+        for inverse in [false, true] {
+            let mut l = lu(vec![], vec![tableau.clone()], vec![ecoute("100.64.0.1", 443, "/system.slice/docker.service"), ecoute("0.0.0.0", 1883, "/system.slice/docker.service")], &["traefik", "mqtt"]);
+            l.lectures = vec![lecture("docker", &["docker.service", "docker-*.scope"], vec![traefik_c.clone(), mqtt.clone()]), lecture("systemd", &[], vec![moteur.clone()])];
+            if inverse {
+                l.lectures.reverse();
+            }
+            let r = recouper(&reglages(false), l);
+            let app = |nom: &str| r.apps.iter().find(|a| a.nom == nom).unwrap();
+            // La route du tableau de bord revient au conteneur traefik, seul à tenir le port 443.
+            assert_eq!(app("traefik").adresses.len(), 1, "inverse={inverse}");
+            assert!(r.routes_orphelines.is_empty(), "inverse={inverse}");
+            // Les adresses directes vont aux conteneurs, pas à docker.service.
+            assert_eq!(app("traefik").directes.iter().map(|d| d.unite.as_str()).collect::<Vec<_>>(), ["traefik"]);
+            assert_eq!(app("mqtt").directes.iter().map(|d| (d.adresse.as_str(), d.unite.as_str())).collect::<Vec<_>>(), [("0.0.0.0:1883", "mqtt")]);
+            assert!(r.hors_racine.is_empty() && r.ports.is_empty() && r.ecarts.is_empty(), "inverse={inverse} : {:?}", r.ecarts);
+        }
     }
 
     #[test]
