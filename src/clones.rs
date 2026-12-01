@@ -1,4 +1,4 @@
-//! Les clones git trouvés sous le dossier d'une app. lookout ne fait jamais de `fetch` : le retard est celui
+//! Les clones git trouvés sous le dossier d'une app, ou à défaut le dépôt qui contient ce dossier. lookout ne fait jamais de `fetch` : le retard est celui
 //! du dernier fetch, donné avec sa date.
 
 use crate::modele::Clone;
@@ -39,6 +39,13 @@ pub fn trouver(dossier: &Path) -> Vec<PathBuf> {
     }
     let mut trouves = Vec::new();
     fouiller(dossier, PROFONDEUR, &mut trouves);
+    // Aucun dépôt dessous : le dossier fait peut-être partie d'un dépôt plus grand (un sous-module, un dossier
+    // d'un outil). On rend alors le dépôt qui le contient.
+    if trouves.is_empty()
+        && let Some(contenant) = dossier.ancestors().skip(1).find(|a| a.join(".git").exists())
+    {
+        trouves.push(contenant.to_path_buf());
+    }
     trouves
 }
 
@@ -90,6 +97,10 @@ mod tests {
         }
         let trouves: Vec<String> = trouver(&p.join("app")).iter().map(|x| x.strip_prefix(p).unwrap().display().to_string()).collect();
         assert_eq!(trouves, ["app/previews/pr-4", "app/repo"]);
+        // Un dossier sans dépôt dessous, dans un dépôt plus grand : c'est ce dépôt-là qu'on rend.
+        std::fs::create_dir_all(p.join("outil/.git")).unwrap();
+        std::fs::create_dir_all(p.join("outil/stack/traefik")).unwrap();
+        assert_eq!(trouver(&p.join("outil/stack/traefik")), [p.join("outil")]);
         // Le dossier de l'app est lui-même un dépôt : on s'arrête là.
         std::fs::create_dir_all(p.join("site/.git")).unwrap();
         assert_eq!(trouver(&p.join("site")), [p.join("site")]);

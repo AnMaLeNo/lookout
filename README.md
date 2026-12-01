@@ -45,7 +45,7 @@ un **lecteur**, et lookout ne fournit que le contrat des lecteurs : voir [CONTRA
 | les cibles | si chacune répond | une connexion TCP, au moment de la lecture |
 | les ports | ce qui écoute hors boucle locale, et quel groupe de processus le tient | `ss -ltn --cgroup` |
 | les lecteurs | ce que chaque mode de lancement fait tourner | `lecteurs/<mode>/lecteur unites` |
-| les clones | le commit de chaque clone, son retard au dernier fetch, ses modifications | `git`, sans jamais faire de fetch |
+| les clones | le commit de chaque clone sous le dossier de l'app (à défaut, du dépôt qui contient ce dossier), son retard au dernier fetch, ses modifications | `git`, sans jamais faire de fetch |
 | portier | pour chaque nom d'hôte : protégé ou ouvert, combien d'invités | son API locale (`POST /lire` sur son socket Unix) |
 
 Traefik ne dit pas si une cible répond : sans sonde de santé réglée, il marque `UP` une cible morte (vérifié
@@ -170,7 +170,8 @@ Ce que l'API révèle (noms d'hôte, adresses internes, middlewares) n'est pas u
 
 ## La bibliothèque des lecteurs
 
-`lecteurs/<mode>/`, un dossier par mode de lancement. Aujourd'hui : `systemd`.
+`lecteurs/<mode>/`, un dossier par mode de lancement. Aujourd'hui : `systemd` (les services de la machine) et
+`docker` (les conteneurs).
 
 Tu as choisi un mode de lancement qui n'a pas de lecteur ? Écris-le : [CONTRAT.md](CONTRAT.md) dit ce qu'il
 doit rendre et respecter, `lookout verifier lecteurs/<mode>` dit s'il tient le contrat. Tu as trouvé un défaut

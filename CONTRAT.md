@@ -74,7 +74,9 @@ d'une racine de production, ce qui est servi par Traefik et ce qui tient un port
 
 1. **Il ne fait que lire.** lookout le lance à chaque fois qu'on regarde ce qui tourne : regarder ne doit rien
    changer à la machine. Aucun démarrage, aucun arrêt, aucun ordre donné au mode de lancement, aucune écriture
-   en dehors d'un cache à lui s'il en a vraiment besoin.
+   en dehors d'un cache à lui s'il en a vraiment besoin. Attention aux démons activés par leur socket : ouvrir
+   le socket d'un Docker arrêté le démarre. Un lecteur vérifie d'abord que le démon tourne, et sinon rend le
+   code 2 sans toucher au socket (voir `lecteurs/docker/`).
 2. **Il ne devine jamais.** Ce qu'il ne sait pas vaut `null`.
 3. **« Rien ne tourne » et « je n'ai pas pu lire » sont deux réponses différentes.** La première : une liste
    vide et le code 0. La seconde : le code 2 et un message sur la sortie d'erreur. lookout affiche alors
