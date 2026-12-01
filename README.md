@@ -13,7 +13,7 @@ agent-pc — lu le 2026-12-01T00:00:33+01:00 (bac à sable des lecteurs : comple
 
 offer42  (d33ef55)
   en marche  user:agent:offer42.service (systemd), depuis le 2026-11-29T22:14:12+01:00
-  répond     offer.antoine42.com [tailnet] protégée
+  répond     offer.exemple.com [tailnet] protégée
   ! Le clone /home/agent/prod/offer42/repo a changé de commit après le démarrage de l'unité
     user:agent:offer42.service : ce qui tourne n'est peut-être pas ce commit.
 ```

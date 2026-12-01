@@ -74,7 +74,7 @@ pub async fn lancer(bac: &str, commande: &Path, arguments: &[&str], env: &[(&str
 
 // --- Adresses ----------------------------------------------------------------------------------
 
-/// `127.0.0.1:3142`, `[::1]:631`, `*:80`, `100.70.22.49%tailscale0:443` -> (ip sans crochets ni interface, port).
+/// `127.0.0.1:3142`, `[::1]:631`, `*:80`, `100.64.0.1%tailscale0:443` -> (ip sans crochets ni interface, port).
 pub fn adresse(texte: &str) -> Option<(String, u16)> {
     let (hote, port) = texte.rsplit_once(':')?;
     let port: u16 = port.parse().ok()?;
@@ -127,7 +127,7 @@ mod tests {
         assert_eq!(adresse("[::1]:631"), Some(("::1".into(), 631)));
         assert_eq!(adresse("[::]:22"), Some(("::".into(), 22)));
         assert_eq!(adresse("*:80"), Some(("*".into(), 80)));
-        assert_eq!(adresse("100.70.22.49%tailscale0:40333"), Some(("100.70.22.49".into(), 40333)));
+        assert_eq!(adresse("100.64.0.1%tailscale0:40333"), Some(("100.64.0.1".into(), 40333)));
         assert_eq!(adresse("[fd7a:115c::1632]%tailscale0:36027"), Some(("fd7a:115c::1632".into(), 36027)));
         assert_eq!(adresse("rien"), None);
         assert_eq!(adresse(":80"), None);
@@ -139,7 +139,7 @@ mod tests {
         assert!(repond_pour("0.0.0.0:8080", "172.18.0.7:8080"));
         assert!(repond_pour("*:8080", "127.0.0.1:8080"));
         assert!(!repond_pour("127.0.0.1:3142", "127.0.0.1:3143"));
-        assert!(!repond_pour("127.0.0.1:3142", "100.70.22.49:3142"));
+        assert!(!repond_pour("127.0.0.1:3142", "100.64.0.1:3142"));
         assert!(repond_pour("127.0.0.1:3142", "localhost:3142"));
     }
 }

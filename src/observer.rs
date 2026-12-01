@@ -541,21 +541,21 @@ mod tests {
     #[test]
     fn ports_ouverts() {
         let unites = vec![
-            unite("front.service", Etat::EnMarche, &["100.70.22.49:8765", "127.0.0.1:8765"], &["/prod/aw/bin/aw"]),
+            unite("front.service", Etat::EnMarche, &["100.64.0.1:8765", "127.0.0.1:8765"], &["/prod/aw/bin/aw"]),
             unite("jeu.service", Etat::EnMarche, &["0.0.0.0:47984"], &["/usr/bin/jeu"]),
         ];
         let ecoutes = vec![
-            ecoute("100.70.22.49", 8765, "/front.service"),
+            ecoute("100.64.0.1", 8765, "/front.service"),
             ecoute("127.0.0.1", 8765, "/front.service"),
             ecoute("0.0.0.0", 47984, "/jeu.service"),
-            ecoute("100.70.22.49", 443, "/system.slice/traefik.service"),
+            ecoute("100.64.0.1", 443, "/system.slice/traefik.service"),
             ecoute("0.0.0.0", 5555, "/user@1001.service/app.slice/mystere.service"),
             ecoute("127.0.0.1", 6000, "/session-6.scope"),
         ];
         let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![], ecoutes, &["aw"]));
         // Une unité d'une app qui tient un port hors boucle locale : une adresse directe.
         assert_eq!(r.apps[0].directes.len(), 1);
-        assert_eq!(r.apps[0].directes[0].adresse, "100.70.22.49:8765");
+        assert_eq!(r.apps[0].directes[0].adresse, "100.64.0.1:8765");
         // Une unité connue, hors de toute racine, qui tient un port : hors racine.
         assert_eq!(r.hors_racine.len(), 1);
         assert_eq!(r.hors_racine[0].unite.lue.id, "jeu.service");
@@ -569,8 +569,8 @@ mod tests {
     #[test]
     fn un_port_ouvert_reste_une_adresse_directe_meme_servi_par_traefik() {
         // Traefik vise l'adresse Tailscale du service : on le joint aussi sans passer par Traefik, donc sans portier.
-        let unites = vec![unite("front.service", Etat::EnMarche, &["100.70.22.49:8765"], &["/prod/aw/bin/aw"])];
-        let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![route("aw", "agent.exemple.test", "tunnel", "100.70.22.49:8765", &[])], vec![ecoute("100.70.22.49", 8765, "/front.service")], &["aw"]));
+        let unites = vec![unite("front.service", Etat::EnMarche, &["100.64.0.1:8765"], &["/prod/aw/bin/aw"])];
+        let r = recouper(&reglages(false), Niveau::Complet, lu(unites, vec![route("aw", "agent.exemple.test", "tunnel", "100.64.0.1:8765", &[])], vec![ecoute("100.64.0.1", 8765, "/front.service")], &["aw"]));
         assert_eq!(r.apps[0].directes.len(), 1);
         assert_eq!(r.apps[0].adresses.len(), 1);
         // Une cible sur la boucle locale ne se joint que par Traefik : pas d'adresse directe.

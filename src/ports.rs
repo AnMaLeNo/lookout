@@ -55,10 +55,10 @@ mod tests {
     fn lit_ss() {
         let sortie = "\
 LISTEN 0      4096           127.0.0.1:3142       0.0.0.0:*    cgroup:/user.slice/user-1000.slice/user@1000.service/app.slice/offer42.service
-LISTEN 0      4096        100.70.22.49:443        0.0.0.0:*    cgroup:/system.slice/traefik.service
+LISTEN 0      4096        100.64.0.1:443        0.0.0.0:*    cgroup:/system.slice/traefik.service
 LISTEN 0      4096             0.0.0.0:22         0.0.0.0:*    cgroup:/system.slice/ssh.socket
 LISTEN 0      4096                [::]:22            [::]:*    cgroup:/system.slice/ssh.socket
-LISTEN 0      4096   100.70.22.49%tailscale0:40333 0.0.0.0:*
+LISTEN 0      4096   100.64.0.1%tailscale0:40333 0.0.0.0:*
 ";
         let e = analyser(sortie);
         assert_eq!(e.len(), 5);
@@ -66,7 +66,7 @@ LISTEN 0      4096   100.70.22.49%tailscale0:40333 0.0.0.0:*
         assert_eq!(e[0].feuille(), Some("offer42.service"));
         assert_eq!(e[2].feuille(), Some("ssh.socket"));
         assert_eq!(e[3].adresse(), "[::]:22");
-        assert_eq!(e[4].ip, "100.70.22.49");
+        assert_eq!(e[4].ip, "100.64.0.1");
         assert_eq!(e[4].groupe, None);
     }
 }
