@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Lecteur « docker » pour lookout : les conteneurs que Docker fait tourner sur cette machine.
+
+    lecteur present    code 0 si Docker est installé sur cette machine, 1 sinon
+    lecteur unites     les conteneurs, en JSON (voir CONTRAT.md)
+
+Il ne fait que lire : l'API de Docker par son socket (la liste des conteneurs, puis le détail de chacun) et
+`ss -ltn --cgroup`. Il ne réveille pas un Docker arrêté. Limites : voir LISEZMOI.md.
+"""
+import datetime
+import http.client
+import json
+import os
+import re
+import socket
+import stat
+import subprocess
+import sys
+
+MOTEURS = ["docker.service", "docker-*.scope", "containerd.service"]
+DELAI = 4
+
+
+class Illisible(Exception):
+    pass
+
+
+# --- Le socket de Docker ---
+
+def chemin_socket():
+    """Le socket de Docker, et s'il a été choisi par `DOCKER_HOST`."""
+    hote = os.environ.get("DOCKER_HOST", "")
+    if hote.startswith("unix://"):
+        return hote[len("unix://"):], True
+    candidats = ["/var/run/docker.sock", "/run/docker.sock"]
+    dossier = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    candidats.append(os.path.join(dossier, "docker.sock"))
+    for c in candidats:
+        if est_socket(c):
+            return c, False
+    return None, False
+
+
+def est_socket(chemin):
+    try:
+        return stat.S_ISSOCK(os.stat(chemin).st_mode)
+    except OSError:
+        return False
+
+
+def demon_tourne():
+    """Un processus `dockerd` tourne-t-il ? (`/proc/<pid>/comm` se lit sans privilège.)"""
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return True
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().strip() == "dockerd":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+class ConnexionUnix(http.client.HTTPConnection):
+    def __init__(self, chemin):
+        super().__init__("localhost", timeout=DELAI)
+        self.chemin = chemin
+
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(DELAI)
+        s.connect(self.chemin)
+        self.sock = s
+
+
+def demander(chemin, ressource):
+    """Un GET sur l'API de Docker. Rend le JSON."""
+    c = ConnexionUnix(chemin)
+    try:
+        c.request("GET", ressource)
+        r = c.getresponse()
+        corps = r.read()
+    except PermissionError:
+        raise Illisible(f"pas le droit d'ouvrir {chemin} : le compte de lookout doit être dans le groupe docker")
+    except (OSError, http.client.HTTPException) as e:
+        raise Illisible(f"{chemin} : {e}")
+    finally:
+        c.close()
+    if r.status == 404:
+        return None
+    if r.status != 200:
+        raise Illisible(f"Docker répond {r.status} à GET {ressource}")
+    try:
+        return json.loads(corps)
+    except ValueError as e:
+        raise Illisible(f"réponse de Docker illisible ({ressource}) : {e}")
+
+
+# --- Les ports ouverts, vus de l'hôte ---
+
+def ports_ouverts():
+    """Les ports TCP en écoute sur l'hôte : (ip, port, groupe de processus)."""
+    try:
+        r = subprocess.run(["ss", "-ltnH", "--cgroup"], capture_output=True, text=True, timeout=DELAI)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Illisible(f"ss : {e}")
+    if r.returncode != 0:
+        raise Illisible(f"ss : {r.stderr.strip() or 'code %d' % r.returncode}")
+    ouverts = []
+    for ligne in r.stdout.splitlines():
+        champs = ligne.split()
+        if len(champs) < 4:
+            continue
+        hote, _, port = champs[3].rpartition(":")
+        hote = hote.split("%")[0].strip("[]").split("%")[0]
+        if not hote or not port.isdigit():
+            continue
+        groupe = next((c[len("cgroup:"):] for c in champs if c.startswith("cgroup:")), "")
+        ouverts.append((hote, int(port), groupe))
+    return ouverts
+
+
+def ecrire(ip, port):
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+
+
+def publie_sur(ip_docker, ip_hote):
+    """L'adresse où Docker dit publier un port correspond-elle à cette écoute de l'hôte ?"""
+    if ip_docker in ("", "0.0.0.0"):
+        return ip_hote in ("0.0.0.0", "*")
+    if ip_docker == "::":
+        return ip_hote in ("::", "*")
+    return ip_docker == ip_hote
+
+
+# --- Un conteneur ---
+
+DATE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)$")
+
+
+def date(valeur):
+    """`2026-11-30T21:14:35.123456789Z` -> une date RFC 3339 à l'heure de la machine. La date nulle de Docker : `None`."""
+    m = DATE.match(valeur or "")
+    if not m or m.group(1).startswith("0001-"):
+        return None
+    decalage = "+00:00" if m.group(2) == "Z" else m.group(2)
+    try:
+        d = datetime.datetime.strptime(m.group(1) + decalage.replace(":", ""), "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return None
+    return d.astimezone().isoformat(timespec="seconds")
+
+
+def etat(c):
+    """L'état du contrat, depuis quand, et une phrase s'il y a quelque chose à dire."""
+    e = c.get("State") or {}
+    statut = e.get("Status", "")
+    code = e.get("ExitCode", 0)
+    relance = ((c.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name", "")
+    erreur = (e.get("Error") or "").strip()
+    if statut == "running":
+        relances = c.get("RestartCount") or 0
+        return "en-marche", date(e.get("StartedAt")), (f"relancée {relances} fois par Docker" if relances else None)
+    if statut == "restarting":
+        return "redemarre", date(e.get("FinishedAt")), f"Docker la relance (dernier code de sortie : {code})"
+    if statut == "paused":
+        return "arretee", None, "en pause"
+    if statut == "created":
+        return "arretee", date(c.get("Created")), "créée, jamais lancée"
+    if statut == "dead":
+        return "en-echec", date(e.get("FinishedAt")), erreur or "conteneur mort"
+    if statut == "exited":
+        fin = date(e.get("FinishedAt"))
+        if code == 0:
+            return "arretee", fin, None
+        # Avec ces deux règles de relance, Docker relance tout seul un conteneur qui tombe : s'il est à
+        # l'arrêt, c'est qu'on le lui a demandé.
+        if relance in ("always", "unless-stopped"):
+            return "arretee", fin, f"arrêtée sur ordre (code de sortie {code})"
+        if e.get("OOMKilled"):
+            return "en-echec", fin, "tuée faute de mémoire"
+        return "en-echec", fin, f"code de sortie {code}" + (f" : {erreur}" if erreur else "")
+    return "arretee", None, f"état Docker : {statut or 'inconnu'}"
+
+
+def sante(c):
+    e = c.get("State") or {}
+    if e.get("Status") != "running":
+        return None
+    return {"healthy": "ok", "unhealthy": "ko"}.get((e.get("Health") or {}).get("Status"))
+
+
+def chemins(etiquettes):
+    """D'où vient le code : le dossier du projet compose et ses fichiers compose. Jamais les montages."""
+    trouves = []
+    candidats = [etiquettes.get("com.docker.compose.project.working_dir", "")]
+    candidats += etiquettes.get("com.docker.compose.project.config_files", "").split(",")
+    for c in candidats:
+        c = c.strip()
+        if c.startswith("/") and c != "/" and c not in trouves:
+            trouves.append(c)
+    return trouves
+
+
+def ports_tcp(cles):
+    return sorted({int(k.split("/")[0]) for k in cles if k.endswith("/tcp") and k.split("/")[0].isdigit()})
+
+
+def ecoutes(c, ouverts):
+    """Les adresses où le conteneur répond : ses ports publiés sur l'hôte, puis son adresse sur chaque réseau."""
+    if (c.get("State") or {}).get("Status") != "running":
+        return []
+    rendues = []
+
+    def ajouter(adresse, source):
+        if not any(r["adresse"] == adresse for r in rendues):
+            rendues.append({"adresse": adresse, "source": source})
+
+    reseau = c.get("NetworkSettings") or {}
+    publies = reseau.get("Ports") or {}
+    # Les ports publiés : observés quand l'hôte les tient réellement ouverts, déclarés sinon.
+    for cle, liaisons in publies.items():
+        if not cle.endswith("/tcp"):
+            continue
+        for l in liaisons or []:
+            ip, port = l.get("HostIp", ""), l.get("HostPort", "")
+            if not port.isdigit():
+                continue
+            vus = [(h, p) for (h, p, _) in ouverts if p == int(port) and publie_sur(ip, h)]
+            for h, p in vus:
+                ajouter(ecrire(h, p), "observee")
+            if not vus:
+                ajouter(ecrire(ip or "0.0.0.0", int(port)), "declaree")
+    # En réseau hôte, le conteneur ouvre ses ports sur l'hôte : on les reconnaît à son groupe de processus.
+    identifiant = c.get("Id", "")
+    if identifiant:
+        for h, p, groupe in ouverts:
+            if identifiant in groupe:
+                ajouter(ecrire(h, p), "observee")
+    # Son adresse sur chaque réseau, avec les ports que Docker annonce (EXPOSE, expose:, ports:) : Docker ne
+    # sait pas s'ils sont ouverts.
+    annonces = ports_tcp(list(((c.get("Config") or {}).get("ExposedPorts") or {}).keys()) + list(publies.keys()))
+    for r in (reseau.get("Networks") or {}).values():
+        for ip in (r.get("IPAddress"), r.get("GlobalIPv6Address")):
+            if ip:
+                for p in annonces:
+                    ajouter(ecrire(ip, p), "declaree")
+    return rendues
+
+
+def unite(c, ouverts):
+    config = c.get("Config") or {}
+    etiquettes = config.get("Labels") or {}
+    e, depuis, detail = etat(c)
+    s = sante(c)
+    if s == "ko" and not detail:
+        detail = "la sonde de santé de Docker échoue"
+    return {
+        "id": (c.get("Name") or "").lstrip("/") or c.get("Id", ""),
+        "etat": e,
+        "sante": s,
+        "depuis": depuis,
+        "ecoutes": ecoutes(c, ouverts),
+        "chemins": chemins(etiquettes),
+        "revision": etiquettes.get("org.opencontainers.image.revision") or None,
+        "version": config.get("Image") or None,
+        "detail": detail,
+    }
+
+
+def unites():
+    chemin, choisi = chemin_socket()
+    if not chemin:
+        raise Illisible("aucun socket Docker sur cette machine")
+    # Avec l'activation par socket, ouvrir le socket d'un Docker arrêté le démarre : lire ne doit rien lancer.
+    if not choisi and not demon_tourne():
+        raise Illisible("le démon Docker ne tourne pas (le lecteur ne le réveille pas)")
+    liste = demander(chemin, "/containers/json?all=1")
+    if not isinstance(liste, list):
+        raise Illisible("Docker ne rend pas une liste de conteneurs")
+    ouverts = ports_ouverts()
+    rendues = []
+    for resume in liste:
+        detail = demander(chemin, f"/containers/{resume.get('Id', '')}/json")
+        if detail is None:  # supprimé entre la liste et le détail
+            continue
+        rendues.append(unite(detail, ouverts))
+    return {"moteurs": MOTEURS, "unites": rendues}
+
+
+def principal():
+    appel = sys.argv[1:]
+    if appel == ["present"]:
+        return 0 if chemin_socket()[0] else 1
+    if appel == ["unites"]:
+        try:
+            reponse = unites()
+        except Illisible as e:
+            print(e, file=sys.stderr)
+            return 2
+        json.dump(reponse, sys.stdout, ensure_ascii=False)
+        return 0
+    print("usage : lecteur present | unites", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(principal())
