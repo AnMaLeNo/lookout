@@ -22,8 +22,10 @@ pub struct Route {
     pub middlewares: Vec<String>,
     pub actif: bool,
     pub erreurs: Vec<String>,
-    /// `ip:port`
+    /// `ip:port`. Pour une route interne : les adresses de ses points d'entrée, telles que Traefik les donne.
     pub cibles: Vec<String>,
+    /// La route est servie par Traefik lui-même (son API, son tableau de bord) : elle n'a pas d'autre cible que lui.
+    pub interne: bool,
 }
 
 /// Les noms d'hôte d'une règle : ``Host(`a`) || Host(`b`, `c`)``, ``HostSNI(`d`)``. `*` n'en est pas un.
@@ -57,8 +59,15 @@ fn textes(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-/// Assemble les routes à partir des réponses de l'API (`/api/<protocole>/routers` et `/services`).
-pub fn assembler(protocole: &str, routeurs: &Value, services: &Value) -> Vec<Route> {
+/// L'adresse d'un point d'entrée, en `ip:port` : `:8080` -> `0.0.0.0:8080`, `100.64.0.1:443/tcp` -> `100.64.0.1:443`.
+pub fn adresse_entree(adresse: &str) -> String {
+    let a = adresse.split('/').next().unwrap_or(adresse);
+    if a.starts_with(':') { format!("0.0.0.0{a}") } else { a.to_string() }
+}
+
+/// Assemble les routes à partir des réponses de l'API (`/api/<protocole>/routers`, `/services` et `/api/entrypoints`).
+pub fn assembler(protocole: &str, routeurs: &Value, services: &Value, entrees: &Value) -> Vec<Route> {
+    let adresse_de: HashMap<&str, String> = entrees.as_array().into_iter().flatten().filter_map(|e| Some((e["name"].as_str()?, adresse_entree(e["address"].as_str()?)))).collect();
     let mut cibles_de: HashMap<String, Vec<String>> = HashMap::new();
     for s in services.as_array().into_iter().flatten() {
         let Some(nom) = s["name"].as_str() else { continue };
@@ -70,22 +79,28 @@ pub fn assembler(protocole: &str, routeurs: &Value, services: &Value) -> Vec<Rou
     for r in routeurs.as_array().into_iter().flatten() {
         let (Some(nom), Some(fournisseur)) = (r["name"].as_str(), r["provider"].as_str()) else { continue };
         let service = r["service"].as_str().unwrap_or("");
-        // Ce que Traefik sert de lui-même (son API, son tableau de bord) n'est pas une app.
-        if fournisseur == "internal" || service.ends_with("@internal") {
+        // Ce que Traefik fabrique de lui-même (la redirection d'un point d'entrée vers un autre) n'est pas une route.
+        if fournisseur == "internal" {
             continue;
         }
+        // Une route écrite par quelqu'un vers l'API ou le tableau de bord de Traefik est une vraie adresse : elle
+        // montre toute la configuration du proxy. On la garde ; sa seule cible est Traefik lui-même.
+        let interne = service.ends_with("@internal");
         let service = if service.contains('@') { service.to_string() } else { format!("{service}@{fournisseur}") };
         let regle = r["rule"].as_str().unwrap_or("").to_string();
+        let points_entree = textes(&r["entryPoints"]);
+        let cibles = if interne { points_entree.iter().filter_map(|p| adresse_de.get(p.as_str()).cloned()).collect() } else { cibles_de.get(&service).cloned().unwrap_or_default() };
         routes.push(Route {
             routeur: nom.to_string(),
             protocole: protocole.to_string(),
             hotes: hotes(&regle),
             regle,
-            points_entree: textes(&r["entryPoints"]),
+            points_entree,
             middlewares: textes(&r["middlewares"]),
             actif: r["status"].as_str() == Some("enabled"),
             erreurs: textes(&r["error"]),
-            cibles: cibles_de.get(&service).cloned().unwrap_or_default(),
+            cibles,
+            interne,
         });
     }
     routes.sort_by(|a, b| a.routeur.cmp(&b.routeur));
@@ -109,12 +124,13 @@ pub async fn lire(r: &reglages::Traefik) -> Result<Vec<Route>, String> {
             serde_json::from_slice::<Value>(&q.corps).map_err(|e| format!("API de Traefik : {chemin} : {e}"))
         }
     };
+    let entrees = lire(format!("{base}/api/entrypoints?per_page=100000")).await?;
     let mut routes = Vec::new();
     for protocole in ["http", "tcp"] {
         // L'API rend 100 éléments par page si on ne dit rien.
         let routeurs = lire(format!("{base}/api/{protocole}/routers?per_page=100000")).await?;
         let services = lire(format!("{base}/api/{protocole}/services?per_page=100000")).await?;
-        routes.extend(assembler(protocole, &routeurs, &services));
+        routes.extend(assembler(protocole, &routeurs, &services, &entrees));
     }
     Ok(routes)
 }
@@ -158,18 +174,26 @@ mod tests {
             {"loadBalancer": {"servers": [{"url": "http://127.0.0.1:3142"}]}, "status": "enabled", "name": "offer42@file", "provider": "file",
              "serverStatus": {"http://127.0.0.1:3142": "UP"}}
         ]);
-        let routes = assembler("http", &routeurs, &services);
-        assert_eq!(routes.len(), 2);
+        let entrees = json!([{"address": "127.0.0.1:8099", "name": "local"}, {"address": ":443", "name": "essai"}, {"address": ":8080/tcp", "name": "traefik"}]);
+        let routes = assembler("http", &routeurs, &services, &entrees);
+        // La route interne fabriquée par Traefik est écartée ; celle que quelqu'un a écrite vers son API est gardée.
+        assert_eq!(routes.len(), 3);
         assert_eq!(routes[0].routeur, "casse@file");
         assert!(!routes[0].actif);
         assert_eq!(routes[0].erreurs.len(), 1);
         assert!(routes[0].cibles.is_empty());
-        assert_eq!(routes[1].hotes, ["offer.exemple.test"]);
-        assert_eq!(routes[1].cibles, ["127.0.0.1:3142"]);
-        assert_eq!(routes[1].middlewares, ["garde@file"]);
+        assert_eq!(routes[1].routeur, "lookout@file");
+        assert!(routes[1].interne && routes[1].actif);
+        assert_eq!(routes[1].cibles, ["127.0.0.1:8099"]);
+        assert_eq!(routes[2].hotes, ["offer.exemple.test"]);
+        assert_eq!(routes[2].cibles, ["127.0.0.1:3142"]);
+        assert_eq!(routes[2].middlewares, ["garde@file"]);
+        assert!(!routes[2].interne);
+        assert_eq!(adresse_entree(":443"), "0.0.0.0:443");
+        assert_eq!(adresse_entree("100.64.0.1:443/tcp"), "100.64.0.1:443");
 
         let tcp = assembler("tcp", &json!([{"entryPoints": ["essai"], "service": "mqtt", "rule": "HostSNI(`*`)", "status": "enabled", "name": "mqtt@file", "provider": "file"}]),
-            &json!([{"loadBalancer": {"servers": [{"address": "127.0.0.1:1883"}]}, "name": "mqtt@file", "provider": "file"}]));
+            &json!([{"loadBalancer": {"servers": [{"address": "127.0.0.1:1883"}]}, "name": "mqtt@file", "provider": "file"}]), &json!([]));
         assert_eq!(tcp[0].cibles, ["127.0.0.1:1883"]);
         assert!(tcp[0].hotes.is_empty());
     }

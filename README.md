@@ -48,6 +48,11 @@ un **lecteur**, et lookout ne fournit que le contrat des lecteurs : voir [CONTRA
 | les clones | le commit de chaque clone sous le dossier de l'app (à défaut, du dépôt qui contient ce dossier), son retard au dernier fetch, ses modifications | `git`, sans jamais faire de fetch |
 | portier | pour chaque nom d'hôte : protégé ou ouvert, combien d'invités | son API locale (`POST /lire` sur son socket Unix) |
 
+Une route écrite vers l'API ou le tableau de bord de Traefik (`api@internal`, `dashboard@internal`) est une
+adresse comme une autre : elle est rattachée à l'unité qui tient le point d'entrée, c'est-à-dire Traefik, et
+l'écart `servie-sans-portier` vaut pour elle. Seules les routes que Traefik fabrique lui-même (la redirection
+d'un point d'entrée vers un autre) sont laissées de côté.
+
 Traefik ne dit pas si une cible répond : sans sonde de santé réglée, il marque `UP` une cible morte (vérifié
 sur Traefik 3.8). lookout teste donc les cibles lui-même.
 
@@ -136,7 +141,8 @@ qui s'écrit à la main, et rien n'y est par app :
 
 - les **racines** de production ;
 - l'écoute locale de l'**API de Traefik** ;
-- ce que veut dire chaque **point d'entrée** (`tailnet` → réservé au tailnet, `tunnel` → public) ;
+- ce que veut dire chaque **point d'entrée** (`tailnet` → réservé au tailnet, `tunnel` → public, et `local`
+  pour celui de l'API de Traefik, qui ne se joint que de la machine) ;
 - le socket de **portier**, s'il est là ;
 - les groupes de processus du **système**, à ne pas prendre pour des apps (`ssh.socket`…). Lance `lookout`
   une première fois : les ports non réclamés te donnent les noms.
@@ -191,7 +197,7 @@ Un lecteur publié arrive sur une machine quand on y met lookout à jour, jamais
 ## Développer
 
 ```bash
-cargo test                                   # 29 tests : le recoupement, le contrat, le binaire de bout en bout
+cargo test                                   # 30 tests : le recoupement, le contrat, le binaire de bout en bout
 cargo run -- verifier lecteurs/systemd       # la trousse, sur un vrai lecteur
 ```
 

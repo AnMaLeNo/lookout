@@ -27,6 +27,14 @@ pub struct Lu {
     pub portier: Option<Result<HashMap<String, portier::Hote>, String>>,
 }
 
+/// Une écoute tient-elle ce point d'entrée ? Même port, et même adresse si les deux en ont une précise.
+fn meme_port_et_adresse_compatible(ecoute: &str, entree: &str) -> bool {
+    match (outils::adresse(ecoute), outils::adresse(entree)) {
+        (Some((ip_e, port_e)), Some((ip_c, port_c))) => port_e == port_c && (ip_e == ip_c || outils::joker(&ip_e) || outils::joker(&ip_c)),
+        _ => false,
+    }
+}
+
 fn sous(chemin: &str, dossier: &Path) -> bool {
     Path::new(chemin).starts_with(dossier)
 }
@@ -91,7 +99,8 @@ pub async fn lire(r: &Reglages) -> Lu {
     }
     let clones: HashMap<PathBuf, Vec<Clone>> = taches.join_all().await.into_iter().collect();
 
-    let cibles: BTreeSet<String> = routes.iter().flatten().flat_map(|x| x.cibles.iter().cloned()).collect();
+    // Une route interne n'a pas de cible à sonder : c'est Traefik lui-même, qui vient de répondre.
+    let cibles: BTreeSet<String> = routes.iter().flatten().filter(|x| !x.interne).flat_map(|x| x.cibles.iter().cloned()).collect();
     let mut taches = tokio::task::JoinSet::new();
     for c in cibles {
         taches.spawn(repond(c));
@@ -178,11 +187,33 @@ pub fn recouper(r: &Reglages, lu: Lu) -> Rapport {
     let mut adresses_de: HashMap<usize, Vec<Adresse>> = HashMap::new();
     let mut orphelines: Vec<Adresse> = Vec::new();
     let mut constats_de: HashMap<usize, Vec<Constat>> = HashMap::new();
+    // Ce que veulent dire les points d'entrée d'une route sur cette machine (`tailnet`, `public`, `local`…).
+    let exposition_de = |route: &traefik::Route| -> Vec<String> {
+        let mut exposition: Vec<String> = Vec::new();
+        for p in &route.points_entree {
+            let sens = r.points_entree.get(p).cloned().unwrap_or_else(|| p.clone());
+            if !exposition.contains(&sens) {
+                exposition.push(sens);
+            }
+        }
+        exposition
+    };
     for route in &routes {
-        let cibles: Vec<Cible> = route.cibles.iter().map(|c| Cible { adresse: c.clone(), repond: lu.repondent.contains(c) }).collect();
+        // Une route interne est servie par le Traefik qui vient de répondre à lookout : elle répond si elle est active.
+        let cibles: Vec<Cible> = route.cibles.iter().map(|c| Cible { adresse: c.clone(), repond: if route.interne { route.actif } else { lu.repondent.contains(c) } }).collect();
         // L'unité qui tient une des cibles : une écoute observée d'abord, déclarée sinon.
         let tient = |source: Source| unites.iter().position(|u| u.lue.ecoutes.iter().any(|e| e.source == source && route.cibles.iter().any(|c| outils::repond_pour(&e.adresse, c))));
-        let proprietaire = tient(Source::Observee).or_else(|| tient(Source::Declaree));
+        let proprietaire = if route.interne {
+            // L'unité qui tient le point d'entrée, c'est-à-dire Traefik : celle, unique, qui a ce port ouvert. Dans
+            // un conteneur, l'adresse du point d'entrée est celle du conteneur (`:443`) : seul le port se compare.
+            let tiennent: Vec<usize> = (0..unites.len())
+                .filter(|i| unites[*i].lue.ecoutes.iter().any(|e| e.source == Source::Observee && route.cibles.iter().any(|c| meme_port_et_adresse_compatible(&e.adresse, c))))
+                .collect();
+            if tiennent.len() == 1 { Some(tiennent[0]) } else { None }
+        } else {
+            tient(Source::Observee).or_else(|| tient(Source::Declaree))
+        };
+        let locale = !exposition_de(route).is_empty() && exposition_de(route).iter().all(|e| e == "local");
         let sur_la_route = middleware_portier.is_some_and(|m| route.middlewares.iter().any(|x| motif(m, x)));
         let noms: Vec<Option<String>> = if route.hotes.is_empty() { vec![None] } else { route.hotes.iter().cloned().map(Some).collect() };
         for hote in noms {
@@ -206,13 +237,7 @@ pub fn recouper(r: &Reglages, lu: Lu) -> Rapport {
                 invites: info.map(|i| i.membres.len() as u32),
                 invitations: info.map(|i| i.invitations.len() as u32),
             });
-            let mut exposition: Vec<String> = Vec::new();
-            for p in &route.points_entree {
-                let sens = r.points_entree.get(p).cloned().unwrap_or_else(|| p.clone());
-                if !exposition.contains(&sens) {
-                    exposition.push(sens);
-                }
-            }
+            let exposition = exposition_de(route);
             let a = Adresse {
                 hote,
                 regle: route.regle.clone(),
@@ -228,13 +253,16 @@ pub fn recouper(r: &Reglages, lu: Lu) -> Rapport {
             let mut constats = Vec::new();
             if !route.actif || !route.erreurs.is_empty() {
                 constats.push(Constat::new("route-en-erreur", format!("{designation} : Traefik refuse la route {} ({}).", route.routeur, if route.erreurs.is_empty() { "désactivée".to_string() } else { route.erreurs.join(" ; ") })));
+            } else if route.interne {
+                // Rien à sonder : sa cible est Traefik.
             } else if cibles.is_empty() {
                 constats.push(Constat::new("route-sans-cible", format!("{designation} : la route {} n'a aucune cible.", route.routeur)));
             } else if !a.repond {
                 constats.push(Constat::new("cible-muette", format!("{designation} : la cible {} ne répond pas.", route.cibles.join(", "))));
             }
             // « Protégée » ne vaut que si portier est sur la route. Le portail, lui, fait sa propre connexion.
-            if middleware_portier.is_some() && route.protocole == "http" && !sur_la_route && !info.is_some_and(|i| i.portail) {
+            // Un point d'entrée « local » ne se joint que de la machine : portier n'a rien à y garder.
+            if middleware_portier.is_some() && route.protocole == "http" && !sur_la_route && !locale && !info.is_some_and(|i| i.portail) {
                 constats.push(Constat::new("servie-sans-portier", format!("{designation} est servie sans passer par portier : ce que portier en dit ne vaut rien.")));
             }
             match proprietaire {
@@ -243,7 +271,7 @@ pub fn recouper(r: &Reglages, lu: Lu) -> Rapport {
                     constats_de.entry(i).or_default().extend(constats);
                 }
                 None => {
-                    if route.actif && !cibles.is_empty() {
+                    if route.actif && !cibles.is_empty() && !route.interne {
                         constats.push(Constat::new("route-sans-unite", format!("{designation} : la cible {} n'appartient à aucune unité connue.", route.cibles.join(", "))));
                     }
                     ecarts.extend(constats);
@@ -410,6 +438,7 @@ mod tests {
             actif: true,
             erreurs: vec![],
             cibles: vec![cible.into()],
+            interne: false,
         }
     }
 
@@ -566,6 +595,51 @@ mod tests {
         let unites = vec![unite("a.service", Etat::EnMarche, &["127.0.0.1:3000"], &["/prod/aw/x"])];
         let r = recouper(&reglages(false), lu(unites, vec![route("a", "a.exemple.test", "tunnel", "127.0.0.1:3000", &[])], vec![ecoute("127.0.0.1", 3000, "/a.service")], &["aw"]));
         assert!(r.apps[0].directes.is_empty());
+    }
+
+    #[test]
+    fn une_route_vers_l_api_de_traefik_est_une_vraie_adresse() {
+        let traefik_unite = || unite("traefik", Etat::EnMarche, &["100.64.0.1:443", "127.0.0.1:8099"], &["/prod/traefik/compose"]);
+        let caddy = || {
+            let mut u = unite("caddy", Etat::EnMarche, &[], &["/prod/site/repo"]);
+            u.lue.ecoutes = vec![Ecoute { adresse: "172.30.0.14:443".into(), source: Source::Declaree }];
+            u
+        };
+        let interne = |nom: &str, hote: &str, entree: &str, adresse: &str, middlewares: &[&str]| {
+            let mut x = route(nom, hote, entree, adresse, middlewares);
+            x.interne = true;
+            x
+        };
+        // Le tableau de bord, protégé : rattaché à l'unité qui tient le point d'entrée, sans écart. Dans un
+        // conteneur, Traefik donne `:443` : seul le port se compare, et une écoute seulement déclarée ne compte pas.
+        let mut l = lu(vec![caddy(), traefik_unite()], vec![interne("dashboard", "traefik.exemple.test", "tailnet", "0.0.0.0:443", &["portier@file"])], vec![], &["traefik", "site"]);
+        l.repondent.clear();
+        l.portier = Some(Ok(HashMap::from([("traefik.exemple.test".to_string(), hote_portier(true, true, false))])));
+        let r = recouper(&reglages(true), l);
+        let app = r.apps.iter().find(|a| a.nom == "traefik").unwrap();
+        assert_eq!(app.adresses.len(), 1);
+        assert_eq!((app.adresses[0].acces, app.adresses[0].repond), (Acces::Protegee, true));
+        assert!(app.ecarts.is_empty() && r.ecarts.is_empty(), "{:?} {:?}", app.ecarts, r.ecarts);
+        // Le middleware saute : l'écart sonne, ce qui était le trou.
+        let mut l = lu(vec![traefik_unite()], vec![interne("dashboard", "traefik.exemple.test", "tailnet", "0.0.0.0:443", &[])], vec![], &["traefik"]);
+        l.portier = Some(Ok(HashMap::new()));
+        assert_eq!(genres(&recouper(&reglages(true), l).apps[0].ecarts), ["servie-sans-portier"]);
+        // L'API réservée à la machine (point d'entrée « local ») : listée, sans écart de portier.
+        let mut reglages_locaux = reglages(true);
+        reglages_locaux.points_entree.insert("lookout".into(), "local".into());
+        let mut sans_hote = interne("lookout", "x", "lookout", "127.0.0.1:8099", &[]);
+        sans_hote.hotes.clear();
+        let mut l = lu(vec![traefik_unite()], vec![sans_hote.clone()], vec![], &["traefik"]);
+        l.portier = Some(Ok(HashMap::new()));
+        let r = recouper(&reglages_locaux, l);
+        assert_eq!(r.apps[0].adresses[0].exposition, ["local"]);
+        assert!(r.apps[0].ecarts.is_empty(), "{:?}", r.apps[0].ecarts);
+        // Personne ne tient le point d'entrée (ou deux unités) : la route sort à part, sans faux écart.
+        let mut l = lu(vec![], vec![sans_hote], vec![], &[]);
+        l.portier = Some(Ok(HashMap::new()));
+        let r = recouper(&reglages_locaux, l);
+        assert_eq!(r.routes_orphelines.len(), 1);
+        assert!(r.ecarts.is_empty(), "{:?}", r.ecarts);
     }
 
     #[test]

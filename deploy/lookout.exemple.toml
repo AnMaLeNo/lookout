@@ -22,10 +22,13 @@ systeme = ["ssh.socket", "ssh.service", "tailscaled.service", "traefik.service"]
 api = "http://127.0.0.1:8099"
 # mot_de_passe = "/chemin/vers/un/fichier"     # « compte:mot de passe », si l'écoute en demande un
 
-# Ce que veut dire chaque point d'entrée de Traefik sur cette machine.
+# Ce que veut dire chaque point d'entrée de Traefik sur cette machine. Le mot est libre (il s'affiche tel quel),
+# sauf « local » : un point d'entrée qui ne se joint que de la machine elle-même (celui de l'API de Traefik).
+# Une route qui n'a que des points d'entrée « local » n'a pas à passer par portier.
 [points_entree]
 tailnet = "tailnet"
 tunnel = "public"
+lookout = "local"
 
 # portier, s'il est installé : le socket de son API locale, et le motif de son middleware chez Traefik.
 # [portier]
